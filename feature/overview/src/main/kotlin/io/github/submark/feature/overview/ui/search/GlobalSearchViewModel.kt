@@ -106,6 +106,7 @@ class GlobalSearchViewModel @Inject constructor(
     private val queryFlow = MutableStateFlow("")
     private val scopeFlow = MutableStateFlow(SearchScope.ALL)
     private val resultFlow = MutableStateFlow<List<SearchResult>>(emptyList())
+    private val searchingFlow = MutableStateFlow(false)
 
     private val snackbarChannel = Channel<SnackbarMessage>(Channel.BUFFERED)
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
@@ -116,11 +117,12 @@ class GlobalSearchViewModel @Inject constructor(
         scopeFlow,
         settings.settings.map { it.search.recentSearches },
         resultFlow,
-    ) { query, scope, recent, results ->
+        searchingFlow,
+    ) { query, scope, recent, results, searching ->
         GlobalSearchUiState(
             query = query,
             scope = scope,
-            isSearching = false,
+            isSearching = searching,
             recentSearches = recent,
             results = results,
             hasQuery = query.isNotBlank(),
@@ -130,14 +132,19 @@ class GlobalSearchViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            queryFlow
-                .debounce(250)
-                .flatMapLatest { query ->
+            combine(queryFlow.debounce(250), scopeFlow, ::Pair)
+                .flatMapLatest { (query, scope) ->
                     if (query.isBlank()) {
                         resultFlow.value = emptyList()
+                        searchingFlow.value = queryFlow.value.isNotBlank()
                         return@flatMapLatest kotlinx.coroutines.flow.flowOf(Unit)
                     }
-                    runSearch(query, scopeFlow.value).map { resultFlow.value = it }
+                    runSearch(query, scope).map { results ->
+                        resultFlow.value = results
+                        if (query == queryFlow.value && scope == scopeFlow.value) {
+                            searchingFlow.value = false
+                        }
+                    }
                 }
                 .collect { }
         }
@@ -229,15 +236,24 @@ class GlobalSearchViewModel @Inject constructor(
             }
 
     fun onQueryChange(q: String) {
+        if (queryFlow.value == q) return
         queryFlow.value = q
+        if (q.isBlank()) {
+            resultFlow.value = emptyList()
+            searchingFlow.value = false
+        } else {
+            searchingFlow.value = true
+        }
     }
 
     fun onScopeChange(scope: SearchScope) {
+        if (scopeFlow.value == scope) return
+        if (queryFlow.value.isNotBlank()) searchingFlow.value = true
         scopeFlow.value = scope
     }
 
     fun onRecentClick(query: String) {
-        queryFlow.value = query
+        onQueryChange(query)
     }
 
     fun onClearRecent() {

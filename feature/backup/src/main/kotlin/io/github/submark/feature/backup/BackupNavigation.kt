@@ -6,6 +6,7 @@ import androidx.navigation.compose.composable
 import io.github.submark.core.ui.navigation.DataManagementRoute
 import io.github.submark.core.ui.navigation.WebDavProfileRoute
 import io.github.submark.core.ui.navigation.WebDavProfilesRoute
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.backup.ui.datamanage.DataManagementRoute as DataManagementDestination
 import io.github.submark.feature.backup.ui.editor.ProfileEditorRoute
 import io.github.submark.feature.backup.ui.profiles.WebDavProfilesRoute as WebDavProfilesDestination
@@ -15,19 +16,19 @@ import io.github.submark.feature.backup.ui.profiles.WebDavProfilesRoute as WebDa
  * profile editor (which also hosts the per-profile detail sections).
  */
 fun NavGraphBuilder.backupGraph(navController: NavController) {
-    composable<DataManagementRoute> {
+    composable<DataManagementRoute> { entry ->
         DataManagementDestination(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.navigateBack(entry) },
             onNavigate = { route -> navController.navigate(route) },
         )
     }
-    composable<WebDavProfilesRoute> {
+    composable<WebDavProfilesRoute> { entry ->
         WebDavProfilesDestination(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.navigateBack(entry) },
             onNavigate = { route -> navController.navigate(route) },
         )
     }
-    composable<WebDavProfileRoute> {
-        ProfileEditorRoute(onBack = { navController.popBackStack() })
+    composable<WebDavProfileRoute> { entry ->
+        ProfileEditorRoute(onBack = { navController.navigateBack(entry) })
     }
 }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class AnalyticsCustomizationUiState(
+    val loading: Boolean = true,
     val subscriptionComponents: List<ComponentSetting<AnalyticsComponent>> = emptyList(),
     val lifetimeComponents: List<ComponentSetting<AnalyticsComponent>> = emptyList(),
     val defaultPeriod: SummaryPeriod = SummaryPeriod.MONTH,
@@ -31,6 +32,7 @@ class AnalyticsCustomizationViewModel @Inject constructor(
     val uiState: StateFlow<AnalyticsCustomizationUiState> = settings.settings
         .map { s ->
             AnalyticsCustomizationUiState(
+                loading = false,
                 subscriptionComponents = complete(s.analytics.subscriptionComponents),
                 lifetimeComponents = complete(s.analytics.lifetimeComponents),
                 defaultPeriod = s.analytics.defaultPeriod,

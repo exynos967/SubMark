@@ -38,6 +38,8 @@ data class BudgetEditUiState(
     val alertThreshold: Int = 90,
     val enabled: Boolean = true,
     val saving: Boolean = false,
+    val deleting: Boolean = false,
+    val completed: Boolean = false,
     val testing: Boolean = false,
     val fieldError: BudgetFieldError? = null,
 ) {
@@ -144,17 +146,20 @@ class BudgetEditViewModel @Inject constructor(
 
     fun save() {
         val s = _state.value
+        if (s.loading || s.saving || s.deleting || s.completed) return
         val error = validate(s)
         if (error != null) {
             _state.value = s.copy(fieldError = error)
             return
         }
+        _state.value = s.copy(saving = true)
         viewModelScope.launch {
-            _state.value = _state.value.copy(saving = true)
             try {
                 repository.saveBudget(s.form())
+                _state.value = _state.value.copy(saving = false, completed = true)
                 _events.send(BudgetEditEvent.Saved)
             } catch (e: DuplicateServiceTypeException) {
+                _state.value = _state.value.copy(saving = false)
                 _events.send(BudgetEditEvent.DuplicateType)
             } finally {
                 _state.value = _state.value.copy(saving = false)
@@ -163,10 +168,18 @@ class BudgetEditViewModel @Inject constructor(
     }
 
     fun delete() {
-        val id = _state.value.id ?: return
+        val s = _state.value
+        if (s.saving || s.deleting || s.completed) return
+        val id = s.id ?: return
+        _state.value = s.copy(deleting = true)
         viewModelScope.launch {
-            repository.deleteBudget(id)
-            _events.send(BudgetEditEvent.Saved)
+            try {
+                repository.deleteBudget(id)
+                _state.value = _state.value.copy(deleting = false, completed = true)
+                _events.send(BudgetEditEvent.Saved)
+            } finally {
+                _state.value = _state.value.copy(deleting = false)
+            }
         }
     }
 

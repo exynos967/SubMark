@@ -12,6 +12,7 @@ import io.github.submark.core.ui.navigation.SubscriptionsRoute
 import io.github.submark.core.ui.navigation.TabDestination
 import io.github.submark.core.ui.navigation.TagFolderRoute
 import io.github.submark.core.ui.navigation.TagManagementRoute
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.subscriptions.ui.archive.ArchiveScreenRoute
 import io.github.submark.feature.subscriptions.ui.detail.SubscriptionDetailScreenRoute
 import io.github.submark.feature.subscriptions.ui.edit.SubscriptionEditScreenRoute
@@ -24,32 +25,31 @@ import io.github.submark.feature.subscriptions.ui.manage.tag.TagManagementScreen
 /** Registers every destination owned by the subscriptions feature, including the Subscriptions tab. */
 fun NavGraphBuilder.subscriptionsGraph(navController: NavController) {
     val navigate: (Any) -> Unit = { route -> navController.navigate(route) }
-    val back: () -> Unit = { navController.popBackStack() }
 
     composable<SubscriptionsRoute> {
         TabDestination {
             SubscriptionListScreenRoute(onNavigate = navigate)
         }
     }
-    composable<SubscriptionDetailRoute> {
-        SubscriptionDetailScreenRoute(onBack = back, onNavigate = navigate)
+    composable<SubscriptionDetailRoute> { entry ->
+        SubscriptionDetailScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
     composable<SubscriptionEditRoute> { entry ->
-        SubscriptionEditScreenRoute(backStackEntry = entry, onBack = back, onNavigate = navigate)
+        SubscriptionEditScreenRoute(backStackEntry = entry, onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
-    composable<ArchiveRoute> {
-        ArchiveScreenRoute(onBack = back, onNavigate = navigate)
+    composable<ArchiveRoute> { entry ->
+        ArchiveScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
-    composable<TagFolderRoute> {
-        TagFolderScreenRoute(onBack = back, onNavigate = navigate)
+    composable<TagFolderRoute> { entry ->
+        TagFolderScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
     composable<CategoryManagementRoute> { entry ->
-        CategoryManagementScreenRoute(backStackEntry = entry, onBack = back, onNavigate = navigate)
+        CategoryManagementScreenRoute(backStackEntry = entry, onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
     composable<TagManagementRoute> { entry ->
-        TagManagementScreenRoute(backStackEntry = entry, onBack = back, onNavigate = navigate)
+        TagManagementScreenRoute(backStackEntry = entry, onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
-    composable<CustomFieldManagementRoute> {
-        CustomFieldManagementScreenRoute(onBack = back)
+    composable<CustomFieldManagementRoute> { entry ->
+        CustomFieldManagementScreenRoute(onBack = { navController.navigateBack(entry) })
     }
 }

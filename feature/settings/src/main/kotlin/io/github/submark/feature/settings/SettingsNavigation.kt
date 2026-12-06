@@ -16,6 +16,7 @@ import io.github.submark.core.ui.navigation.RegionCurrencySettingsRoute
 import io.github.submark.core.ui.navigation.SecuritySettingsRoute
 import io.github.submark.core.ui.navigation.SettingsRoute
 import io.github.submark.core.ui.navigation.TabDestination
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.settings.ui.about.AboutScreenRoute
 import io.github.submark.feature.settings.ui.appearance.AppearanceScreenRoute
 import io.github.submark.feature.settings.ui.appicon.AppIconScreenRoute
@@ -36,18 +37,17 @@ import io.github.submark.feature.settings.ui.security.SecuritySettingsScreenRout
  */
 fun NavGraphBuilder.settingsGraph(navController: NavController) {
     val navigate: (Any) -> Unit = { route -> navController.navigate(route) }
-    val back: () -> Unit = { navController.popBackStack() }
 
     composable<SettingsRoute> { TabDestination { SettingsRootScreenRoute(onNavigate = navigate) } }
-    composable<AppearanceSettingsRoute> { AppearanceScreenRoute(onBack = back, onNavigate = navigate) }
-    composable<FontSettingsRoute> { FontSettingsScreenRoute(onBack = back) }
-    composable<AppIconRoute> { AppIconScreenRoute(onBack = back) }
-    composable<InterfaceSettingsRoute> { InterfaceSettingsScreenRoute(onBack = back) }
-    composable<CustomizationRoute> { CustomizationScreenRoute(onBack = back, onNavigate = navigate) }
-    composable<RegionCurrencySettingsRoute> { RegionCurrencyScreenRoute(onBack = back, onNavigate = navigate) }
-    composable<SecuritySettingsRoute> { SecuritySettingsScreenRoute(onBack = back) }
-    composable<DeveloperOptionsRoute> { DeveloperOptionsScreenRoute(onBack = back, onNavigate = navigate) }
-    composable<AboutRoute> { AboutScreenRoute(onBack = back, onNavigate = navigate) }
-    composable<DocumentRoute> { DocumentScreenRoute(onBack = back) }
-    composable<OnboardingRoute> { OnboardingScreenRoute(onFinished = back) }
+    composable<AppearanceSettingsRoute> { entry -> AppearanceScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate) }
+    composable<FontSettingsRoute> { entry -> FontSettingsScreenRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<AppIconRoute> { entry -> AppIconScreenRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<InterfaceSettingsRoute> { entry -> InterfaceSettingsScreenRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<CustomizationRoute> { entry -> CustomizationScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate) }
+    composable<RegionCurrencySettingsRoute> { entry -> RegionCurrencyScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate) }
+    composable<SecuritySettingsRoute> { entry -> SecuritySettingsScreenRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<DeveloperOptionsRoute> { entry -> DeveloperOptionsScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate) }
+    composable<AboutRoute> { entry -> AboutScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate) }
+    composable<DocumentRoute> { entry -> DocumentScreenRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<OnboardingRoute> { entry -> OnboardingScreenRoute(onFinished = { navController.navigateBack(entry) }) }
 }

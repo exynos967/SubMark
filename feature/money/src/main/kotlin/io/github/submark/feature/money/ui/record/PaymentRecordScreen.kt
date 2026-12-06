@@ -92,8 +92,8 @@ fun PaymentRecordScreen(
         val record = state.record
         when {
             state.loading -> LoadingState(Modifier.padding(padding))
-            record == null -> EmptyState(title = stringResource(R.string.money_record_missing), modifier = Modifier.padding(padding))
-            else -> Column(
+            record == null && !state.deleted -> EmptyState(title = stringResource(R.string.money_record_missing), modifier = Modifier.padding(padding))
+            record != null -> Column(
                 Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -193,14 +193,14 @@ fun PaymentRecordScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    FilledTonalButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                    FilledTonalButton(onClick = onEdit, enabled = !state.deleting && !state.deleted, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Edit, contentDescription = null)
                         Spacer(Modifier.padding(4.dp))
                         Text(stringResource(R.string.money_record_edit))
                     }
                     OutlinedButton(
                         onClick = { confirmDelete = true },
-                        enabled = !state.deleting,
+                        enabled = !state.deleting && !state.deleted,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     ) {

@@ -20,6 +20,7 @@ import javax.inject.Inject
 enum class OverviewPreset { COMPLETE, ESSENTIAL }
 
 data class OverviewCustomizationUiState(
+    val loading: Boolean = true,
     val items: List<ComponentSetting<ModernOverviewComponent>> = emptyList(),
 )
 
@@ -32,7 +33,7 @@ class OverviewCustomizationViewModel @Inject constructor(
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
 
     val uiState: StateFlow<OverviewCustomizationUiState> = settings.settings
-        .map { OverviewCustomizationUiState(items = it.overview.modernComponents) }
+        .map { OverviewCustomizationUiState(loading = false, items = it.overview.modernComponents) }
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), OverviewCustomizationUiState())
 
     fun toggleVisible(component: ComponentSetting<ModernOverviewComponent>, visible: Boolean) {

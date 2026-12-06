@@ -8,14 +8,13 @@ import io.github.submark.core.ui.navigation.AnalyticsRoute as AnalyticsDest
 import io.github.submark.core.ui.navigation.FinancialDetailRoute
 import io.github.submark.core.ui.navigation.SubscriptionAnalyticsRoute as SubscriptionAnalyticsDest
 import io.github.submark.core.ui.navigation.TabDestination
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.analytics.ui.AnalyticsCustomizationRoute
 import io.github.submark.feature.analytics.ui.AnalyticsRoute
 import io.github.submark.feature.analytics.ui.SubscriptionAnalyticsRoute
 
 /** Registers every screen owned by feature:analytics. */
 fun NavGraphBuilder.analyticsGraph(navController: NavController) {
-    val back: () -> Unit = { navController.popBackStack() }
-
     composable<AnalyticsDest> {
         TabDestination {
             AnalyticsRoute(
@@ -25,11 +24,11 @@ fun NavGraphBuilder.analyticsGraph(navController: NavController) {
         }
     }
 
-    composable<AnalyticsCustomizationDest> {
-        AnalyticsCustomizationRoute(onBack = back)
+    composable<AnalyticsCustomizationDest> { entry ->
+        AnalyticsCustomizationRoute(onBack = { navController.navigateBack(entry) })
     }
 
-    composable<SubscriptionAnalyticsDest> {
-        SubscriptionAnalyticsRoute(onBack = back)
+    composable<SubscriptionAnalyticsDest> { entry ->
+        SubscriptionAnalyticsRoute(onBack = { navController.navigateBack(entry) })
     }
 }

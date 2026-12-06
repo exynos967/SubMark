@@ -1,5 +1,6 @@
 package io.github.submark.core.ui.navigation
 
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 
@@ -13,5 +14,16 @@ fun NavController.navigateToTab(route: Any) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+/**
+ * Pops [entry] only while it is still the current top back-stack entry, using [NavController.navigateUp]
+ * so rapid double-taps or duplicate close events during exit transitions can never pop an underlying
+ * destination or empty the root NavHost into a blank white screen.
+ */
+fun NavController.navigateBack(entry: NavBackStackEntry) {
+    if (currentBackStackEntry?.id == entry.id) {
+        navigateUp()
     }
 }

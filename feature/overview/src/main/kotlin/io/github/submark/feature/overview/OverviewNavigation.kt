@@ -4,6 +4,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import io.github.submark.core.ui.navigation.AnalyticsRoute
+import io.github.submark.core.ui.navigation.CategoryManagementRoute
 import io.github.submark.core.ui.navigation.FinancialDetailRoute
 import io.github.submark.core.ui.navigation.FinancialReportPosterRoute
 import io.github.submark.core.ui.navigation.GlobalSearchRoute as GlobalSearchDest
@@ -16,6 +17,7 @@ import io.github.submark.core.ui.navigation.SubscriptionsRoute
 import io.github.submark.core.ui.navigation.TabDestination
 import io.github.submark.core.ui.navigation.WalletActivityRoute
 import io.github.submark.core.ui.navigation.WalletManagementRoute
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.core.ui.navigation.navigateToTab
 import io.github.submark.feature.overview.ui.customize.OverviewCustomizationRoute
 import io.github.submark.feature.overview.ui.overview.OverviewRoute
@@ -23,12 +25,9 @@ import io.github.submark.feature.overview.ui.search.GlobalSearchRoute
 
 /** Registers every screen owned by feature:overview. */
 fun NavGraphBuilder.overviewGraph(navController: NavController) {
-    val back: () -> Unit = { navController.popBackStack() }
-
     composable<OverviewDest> {
         TabDestination {
             OverviewRoute(
-                onBack = back,
                 onSearch = { navController.navigate(GlobalSearchDest) },
                 onCustomize = { navController.navigate(OverviewCustomizeDest) },
                 onAddSubscription = { navController.navigate(SubscriptionEditRoute()) },
@@ -43,14 +42,15 @@ fun NavGraphBuilder.overviewGraph(navController: NavController) {
             )
         }
     }
-    composable<OverviewCustomizeDest> {
-        OverviewCustomizationRoute(onBack = back)
+    composable<OverviewCustomizeDest> { entry ->
+        OverviewCustomizationRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<GlobalSearchDest> {
+    composable<GlobalSearchDest> { entry ->
         GlobalSearchRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onOpenSubscription = { navController.navigate(SubscriptionDetailRoute(it)) },
             onOpenPayment = { navController.navigate(PaymentRecordRoute(it)) },
+            onOpenCategory = { navController.navigate(CategoryManagementRoute) },
         )
     }
 }

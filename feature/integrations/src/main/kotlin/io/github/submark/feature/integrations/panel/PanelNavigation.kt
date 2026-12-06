@@ -7,6 +7,7 @@ import io.github.submark.core.ui.navigation.ApiBudgetEditRoute
 import io.github.submark.core.ui.navigation.PanelRoute
 import io.github.submark.core.ui.navigation.ServiceConnectionEditRoute
 import io.github.submark.core.ui.navigation.TabDestination
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.integrations.panel.ui.edit.BudgetEditScreenRoute
 import io.github.submark.feature.integrations.panel.ui.edit.ServiceEditScreenRoute
 import io.github.submark.feature.integrations.panel.ui.panel.PanelScreenRoute
@@ -23,10 +24,10 @@ fun NavGraphBuilder.panelGraph(navController: NavController) {
             )
         }
     }
-    composable<ApiBudgetEditRoute> {
-        BudgetEditScreenRoute(onBack = { navController.popBackStack() })
+    composable<ApiBudgetEditRoute> { entry ->
+        BudgetEditScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<ServiceConnectionEditRoute> {
-        ServiceEditScreenRoute(onBack = { navController.popBackStack() })
+    composable<ServiceConnectionEditRoute> { entry ->
+        ServiceEditScreenRoute(onBack = { navController.navigateBack(entry) })
     }
 }

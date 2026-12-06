@@ -39,6 +39,8 @@ data class ServiceEditUiState(
     val lastRefreshSeconds: Long? = null,
     val lastError: String? = null,
     val saving: Boolean = false,
+    val deleting: Boolean = false,
+    val completed: Boolean = false,
     val testing: Boolean = false,
     val fieldError: ServiceFieldError? = null,
 ) {
@@ -143,15 +145,17 @@ class ServiceEditViewModel @Inject constructor(
 
     fun save() {
         val s = _state.value
+        if (s.loading || s.saving || s.deleting || s.completed) return
         val error = validate(s, forTest = false)
         if (error != null) {
             _state.value = s.copy(fieldError = error)
             return
         }
+        _state.value = s.copy(saving = true)
         viewModelScope.launch {
-            _state.value = _state.value.copy(saving = true)
             try {
                 repository.saveService(s.form())
+                _state.value = _state.value.copy(saving = false, completed = true)
                 _events.send(ServiceEditEvent.Saved)
             } finally {
                 _state.value = _state.value.copy(saving = false)
@@ -160,10 +164,18 @@ class ServiceEditViewModel @Inject constructor(
     }
 
     fun delete() {
-        val id = _state.value.id ?: return
+        val s = _state.value
+        if (s.saving || s.deleting || s.completed) return
+        val id = s.id ?: return
+        _state.value = s.copy(deleting = true)
         viewModelScope.launch {
-            repository.deleteService(id)
-            _events.send(ServiceEditEvent.Saved)
+            try {
+                repository.deleteService(id)
+                _state.value = _state.value.copy(deleting = false, completed = true)
+                _events.send(ServiceEditEvent.Saved)
+            } finally {
+                _state.value = _state.value.copy(deleting = false)
+            }
         }
     }
 

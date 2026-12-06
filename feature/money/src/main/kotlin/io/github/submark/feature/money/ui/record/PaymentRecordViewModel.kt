@@ -47,6 +47,7 @@ data class PaymentRecordUiState(
     /** [PaymentRecord.amount] in the default currency, null when no rate. */
     val convertedAmount: BigDecimal? = null,
     val deleting: Boolean = false,
+    val deleted: Boolean = false,
     val error: UiText? = null,
     val env: MoneyEnv = MoneyEnv.EMPTY,
 )
@@ -63,11 +64,17 @@ class PaymentRecordViewModel @Inject constructor(
     private val id = savedStateHandle.toRoute<PaymentRecordRoute>().id
     private val local = MutableStateFlow(Local())
     private val deletedChannel = Channel<Unit>(Channel.BUFFERED)
+    @Volatile private var lastSnapshot: PaymentRecordUiState? = null
 
     /** Emits once the record was deleted; the screen then closes. */
     val deleted: Flow<Unit> = deletedChannel.receiveAsFlow()
 
-    private data class Local(val showConverted: Boolean = false, val deleting: Boolean = false, val error: UiText? = null)
+    private data class Local(
+        val showConverted: Boolean = false,
+        val deleting: Boolean = false,
+        val deleted: Boolean = false,
+        val error: UiText? = null,
+    )
 
     private val recordFlow = payments.observe(id)
 
@@ -86,6 +93,18 @@ class PaymentRecordViewModel @Inject constructor(
         envSource.observe(),
         local,
     ) { (record, sub, txn), allWallets, env, l ->
+        if (record == null && (l.deleting || l.deleted)) {
+            val snapshot = lastSnapshot
+            if (snapshot != null) {
+                return@combine snapshot.copy(
+                    showConverted = l.showConverted,
+                    deleting = l.deleting,
+                    deleted = l.deleted,
+                    error = l.error,
+                    env = env,
+                )
+            }
+        }
         PaymentRecordUiState(
             loading = false,
             record = record,
@@ -95,9 +114,12 @@ class PaymentRecordViewModel @Inject constructor(
             showConverted = l.showConverted,
             convertedAmount = record?.let { env.toDefault(it.amount, it.currencyCode) },
             deleting = l.deleting,
+            deleted = l.deleted,
             error = l.error,
             env = env,
-        )
+        ).also { state ->
+            if (record != null) lastSnapshot = state
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PaymentRecordUiState())
 
     fun toggleConverted() = local.update { it.copy(showConverted = !it.showConverted) }
@@ -106,12 +128,12 @@ class PaymentRecordViewModel @Inject constructor(
 
     fun delete() {
         val record = uiState.value.record ?: return
-        if (local.value.deleting) return
+        if (local.value.deleting || local.value.deleted) return
         local.update { it.copy(deleting = true) }
         viewModelScope.launch {
             when (val result = payments.delete(record.id)) {
                 is DataResult.Success -> {
-                    local.update { it.copy(deleting = false) }
+                    local.update { it.copy(deleting = false, deleted = true) }
                     deletedChannel.send(Unit)
                 }
                 is DataResult.Failure -> local.update { it.copy(deleting = false, error = deleteErrorText(record, result.error)) }

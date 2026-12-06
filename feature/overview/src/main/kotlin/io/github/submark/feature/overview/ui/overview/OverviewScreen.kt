@@ -45,7 +45,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.data.settings.ComponentSetting
 import io.github.submark.core.data.settings.ModernOverviewComponent
 import io.github.submark.core.data.settings.SummaryPeriod
@@ -84,7 +84,6 @@ import java.time.format.FormatStyle
 
 @Composable
 fun OverviewRoute(
-    onBack: () -> Unit,
     onSearch: () -> Unit,
     onCustomize: () -> Unit,
     onAddSubscription: () -> Unit,
@@ -98,14 +97,13 @@ fun OverviewRoute(
     onPriceMonitor: () -> Unit,
     viewModel: OverviewViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     SnackbarEffect(messages = viewModel.snackbars, hostState = snackbarHostState)
 
     OverviewScreen(
         uiState = uiState,
         snackbarHostState = snackbarHostState,
-        onBack = onBack,
         onSearch = onSearch,
         onCustomize = onCustomize,
         onAddSubscription = onAddSubscription,
@@ -130,7 +128,6 @@ fun OverviewRoute(
 private fun OverviewScreen(
     uiState: OverviewUiState,
     snackbarHostState: SnackbarHostState,
-    onBack: () -> Unit,
     onSearch: () -> Unit,
     onCustomize: () -> Unit,
     onAddSubscription: () -> Unit,

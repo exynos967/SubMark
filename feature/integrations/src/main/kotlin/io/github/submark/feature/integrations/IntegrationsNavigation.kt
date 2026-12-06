@@ -14,6 +14,7 @@ import io.github.submark.core.ui.navigation.PopularSubscriptionsRoute
 import io.github.submark.core.ui.navigation.PriceMonitorRoute
 import io.github.submark.core.ui.navigation.PriceMonitorSettingsRoute
 import io.github.submark.core.ui.navigation.RawgSettingsRoute
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.integrations.ui.ai.AiRecognitionRoute as AiRecognitionScreenRoute
 import io.github.submark.feature.integrations.ui.ai.AiSettingsRoute as AiSettingsScreenRoute
 import io.github.submark.feature.integrations.ui.iconpicker.IconPickerRoute as IconPickerScreenRoute
@@ -31,43 +32,44 @@ import io.github.submark.feature.integrations.ui.rawg.RawgSettingsRoute as RawgS
  */
 fun NavGraphBuilder.integrationsGraph(navController: NavController) {
     val navigate: (Any) -> Unit = { route -> navController.navigate(route) }
-    val back: () -> Unit = { navController.popBackStack() }
 
-    composable<PopularSubscriptionsRoute> {
-        PopularScreenRoute(onBack = back, onNavigate = navigate)
+    composable<PopularSubscriptionsRoute> { entry ->
+        PopularScreenRoute(onBack = { navController.navigateBack(entry) }, onNavigate = navigate)
     }
-    composable<PopularRepositoriesRoute> {
-        PopularRepositoriesScreenRoute(onBack = back)
+    composable<PopularRepositoriesRoute> { entry ->
+        PopularRepositoriesScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<PriceMonitorRoute> {
-        PriceMonitorScreenRoute(onBack = back)
+    composable<PriceMonitorRoute> { entry ->
+        PriceMonitorScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<PriceMonitorSettingsRoute> {
-        PriceMonitorSettingsScreenRoute(onBack = back)
+    composable<PriceMonitorSettingsRoute> { entry ->
+        PriceMonitorSettingsScreenRoute(onBack = { navController.navigateBack(entry) })
     }
     composable<AiRecognitionRoute>(
         deepLinks = listOf(navDeepLink<AiRecognitionRoute>(basePath = "submark://ai-recognize")),
-    ) {
+    ) { entry ->
         AiRecognitionScreenRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onNavigate = navigate,
             onOpenSettings = { navigate(AiSettingsRoute) },
         )
     }
-    composable<AiSettingsRoute> {
-        AiSettingsScreenRoute(onBack = back)
+    composable<AiSettingsRoute> { entry ->
+        AiSettingsScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<RawgSettingsRoute> {
-        RawgSettingsScreenRoute(onBack = back)
+    composable<RawgSettingsRoute> { entry ->
+        RawgSettingsScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<IconPickerRoute> {
+    composable<IconPickerRoute> { entry ->
         IconPickerScreenRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onResult = { choice: IconChoice ->
-                navController.previousBackStackEntry
-                    ?.savedStateHandle
-                    ?.set(NavResults.ICON, choice.encode())
-                navController.popBackStack()
+                if (navController.currentBackStackEntry?.id == entry.id) {
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set(NavResults.ICON, choice.encode())
+                    navController.navigateUp()
+                }
             },
             onOpenRawgSettings = { navigate(RawgSettingsRoute) },
         )

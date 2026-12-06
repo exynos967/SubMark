@@ -117,18 +117,29 @@ fun SubMarkDatePickerDialog(
     maxDate: LocalDate? = null,
 ) {
     fun inRange(d: LocalDate) = (minDate == null || d >= minDate) && (maxDate == null || d <= maxDate)
+    val clampedInitial = initial.let { d ->
+        when {
+            minDate != null && d < minDate -> minDate
+            maxDate != null && d > maxDate -> maxDate
+            else -> d
+        }
+    }
     val selectable = remember(minDate, maxDate) {
         object : SelectableDates {
             override fun isSelectableDate(utcTimeMillis: Long) = inRange(utcTimeMillis.pickerMillisToDate())
         }
     }
-    val state = rememberDatePickerState(initialSelectedDateMillis = initial.toPickerMillis(), selectableDates = selectable)
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = clampedInitial.toPickerMillis().takeIf { inRange(clampedInitial) },
+        initialDisplayedMonthMillis = clampedInitial.toPickerMillis(),
+        selectableDates = selectable,
+    )
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
                 onClick = { state.selectedDateMillis?.let { onConfirm(it.pickerMillisToDate()) } },
-                enabled = state.selectedDateMillis != null,
+                enabled = state.selectedDateMillis?.let { inRange(it.pickerMillisToDate()) } == true,
             ) { Text(stringResource(R.string.ui_action_ok)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_action_cancel)) } },

@@ -30,6 +30,7 @@ import io.github.submark.core.data.settings.ComponentSetting
 import io.github.submark.core.data.settings.SpendingMode
 import io.github.submark.core.data.settings.SummaryPeriod
 import io.github.submark.core.ui.component.DragHandleIcon
+import io.github.submark.core.ui.component.LoadingState
 import io.github.submark.core.ui.component.ReorderableItemsColumn
 import io.github.submark.core.ui.component.SegmentedTabs
 import io.github.submark.core.ui.component.SettingsGroup
@@ -70,6 +71,10 @@ fun AnalyticsCustomizationScreen(
     Scaffold(
         topBar = { SubMarkTopAppBar(title = stringResource(R.string.analytics_custom_title), onBack = onBack) },
     ) { padding ->
+        if (uiState.loading) {
+            LoadingState(Modifier.padding(padding))
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),

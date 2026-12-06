@@ -136,7 +136,9 @@ class SubscriptionDetailViewModel @Inject constructor(
     val close: Flow<Unit> = closeEvents.receiveAsFlow()
 
     /** Set once this screen deleted the subscription, so the vanished row is not reported as "not found". */
-    private var deleting = false
+    @Volatile private var deleting = false
+    @Volatile private var lastContent: DetailContent? = null
+    private var closed = false
 
     private val context: Flow<DetailEnv> = combine(
         settingsRepository.settings,
@@ -199,10 +201,10 @@ class SubscriptionDetailViewModel @Inject constructor(
     )
 
     val uiState: StateFlow<DetailUiState> = combine(context, content, transient) { ctx, detail, tr ->
-        if (detail == null && deleting) closeEvents.trySend(Unit)
+        if (detail != null) lastContent = detail
         DetailUiState(
             loading = false,
-            content = detail,
+            content = if (detail == null && deleting) lastContent else detail,
             today = time.today(),
             settings = ctx.settings,
             currencies = ctx.currencies,
@@ -316,16 +318,30 @@ class SubscriptionDetailViewModel @Inject constructor(
 
     fun delete(reverseWalletCharges: Boolean) {
         transient.update { it.copy(deleteDialog = null) }
-        launchBusy {
-            deleting = true
-            when (val result = subscriptionService.delete(subscriptionId, reverseWalletCharges)) {
-                is DataResult.Success -> {
-                    photoStorage.delete(result.value.photoFileNames)
-                    closeEvents.trySend(Unit)
+        if (transient.value.busy) return
+        transient.update { it.copy(busy = true) }
+        deleting = true
+        viewModelScope.launch {
+            var succeeded = false
+            try {
+                when (val result = subscriptionService.delete(subscriptionId, reverseWalletCharges)) {
+                    is DataResult.Success -> {
+                        succeeded = true
+                        photoStorage.delete(result.value.photoFileNames)
+                        if (!closed) {
+                            closed = true
+                            closeEvents.trySend(Unit)
+                        }
+                    }
+                    is DataResult.Failure -> {
+                        deleting = false
+                        show(result.error.toUiText())
+                    }
                 }
-                is DataResult.Failure -> {
+            } finally {
+                if (!succeeded) {
                     deleting = false
-                    show(result.error.toUiText())
+                    transient.update { it.copy(busy = false) }
                 }
             }
         }

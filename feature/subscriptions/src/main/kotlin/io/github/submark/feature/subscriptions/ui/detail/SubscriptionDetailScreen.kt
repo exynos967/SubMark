@@ -167,7 +167,7 @@ fun SubscriptionDetailScreen(
                                     onNavigate(SubscriptionAnalyticsRoute(id))
                                 }
                             }
-                            if (DetailLogic.isRecurring(content.subscription)) {
+                            if (DetailLogic.isRecurring(content.subscription) && content.subscription.renewalType != RenewalType.TRIAL) {
                                 MenuItem(R.string.subscriptions_detail_action_reminders, Icons.Rounded.Notifications) {
                                     menuOpen = false
                                     onNavigate(SubscriptionRemindersRoute(id))
@@ -380,7 +380,7 @@ private fun ActionRow(state: DetailUiState, content: DetailContent, onAction: (Q
                 add(Triple(QuickAction.ACTIVATE, R.string.subscriptions_detail_action_activate, Icons.Rounded.PlayArrow))
             }
             if (DetailLogic.canExtend(sub)) add(Triple(QuickAction.EXTEND, R.string.subscriptions_detail_action_extend, Icons.Rounded.MoreTime))
-            if (DetailLogic.isRecurring(sub) && sub.status == SubscriptionStatus.ACTIVE) {
+            if (DetailLogic.isRecurring(sub) && sub.renewalType != RenewalType.TRIAL && sub.status == SubscriptionStatus.ACTIVE) {
                 add(Triple(QuickAction.REMINDERS, R.string.subscriptions_detail_action_reminders, Icons.Rounded.Notifications))
             }
         }

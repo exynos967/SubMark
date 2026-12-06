@@ -34,7 +34,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.ui.component.SearchField
 import io.github.submark.core.ui.component.SubMarkTopAppBar
 import io.github.submark.core.ui.icon.SubscriptionIcon
@@ -55,9 +55,10 @@ fun GlobalSearchRoute(
     onBack: () -> Unit,
     onOpenSubscription: (String) -> Unit,
     onOpenPayment: (String) -> Unit,
+    onOpenCategory: (String) -> Unit,
     viewModel: GlobalSearchViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     SnackbarEffect(messages = viewModel.snackbars, hostState = snackbarHostState)
 
@@ -74,7 +75,7 @@ fun GlobalSearchRoute(
                 when (nav) {
                     is SearchNavTarget.OpenSubscription -> onOpenSubscription(nav.subscriptionId)
                     is SearchNavTarget.OpenPayment -> onOpenPayment(nav.paymentId)
-                    is SearchNavTarget.OpenCategory -> onOpenSubscription(nav.categoryId) // fallback
+                    is SearchNavTarget.OpenCategory -> onOpenCategory(nav.categoryId)
                 }
             }
         },

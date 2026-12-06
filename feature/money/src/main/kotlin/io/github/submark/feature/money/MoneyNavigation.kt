@@ -14,6 +14,7 @@ import io.github.submark.core.ui.navigation.PaymentRecordRoute as PaymentRecordD
 import io.github.submark.core.ui.navigation.SharedSettingsRoute as SharedSettingsDest
 import io.github.submark.core.ui.navigation.WalletActivityRoute as WalletActivityDest
 import io.github.submark.core.ui.navigation.WalletManagementRoute as WalletManagementDest
+import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.feature.money.ui.addpayment.AddPaymentRoute
 import io.github.submark.feature.money.ui.budget.BudgetSettingsRoute
 import io.github.submark.feature.money.ui.currency.CurrencyManagementRoute
@@ -28,44 +29,42 @@ import io.github.submark.feature.money.ui.wallet.WalletManagementRoute
 
 /** Registers every screen owned by feature:money. */
 fun NavGraphBuilder.moneyGraph(navController: NavController) {
-    val back: () -> Unit = { navController.popBackStack() }
-
-    composable<PaymentHistoryDest> {
+    composable<PaymentHistoryDest> { entry ->
         PaymentHistoryRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onOpenRecord = { navController.navigate(PaymentRecordDest(it)) },
             onAddPayment = { navController.navigate(AddPaymentDest(it)) },
         )
     }
-    composable<PaymentRecordDest> {
+    composable<PaymentRecordDest> { entry ->
         PaymentRecordRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onEdit = { subscriptionId, paymentId -> navController.navigate(AddPaymentDest(subscriptionId, paymentId)) },
             onOpenWalletActivity = { navController.navigate(WalletActivityDest(it)) },
         )
     }
-    composable<AddPaymentDest> { AddPaymentRoute(onBack = back) }
+    composable<AddPaymentDest> { entry -> AddPaymentRoute(onBack = { navController.navigateBack(entry) }) }
 
-    composable<SharedSettingsDest> { SharedSettingsRoute(onBack = back) }
+    composable<SharedSettingsDest> { entry -> SharedSettingsRoute(onBack = { navController.navigateBack(entry) }) }
 
-    composable<CurrencyDest> {
+    composable<CurrencyDest> { entry ->
         CurrencyManagementRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onOpenHistoricalRates = { navController.navigate(HistoricalDest) },
         )
     }
-    composable<HistoricalDest> { HistoricalRatesRoute(onBack = back) }
+    composable<HistoricalDest> { entry -> HistoricalRatesRoute(onBack = { navController.navigateBack(entry) }) }
 
-    composable<PaymentMethodDest> { PaymentMethodManagementRoute(onBack = back) }
+    composable<PaymentMethodDest> { entry -> PaymentMethodManagementRoute(onBack = { navController.navigateBack(entry) }) }
 
-    composable<WalletManagementDest> {
+    composable<WalletManagementDest> { entry ->
         WalletManagementRoute(
-            onBack = back,
+            onBack = { navController.navigateBack(entry) },
             onOpenActivity = { id -> navController.navigate(WalletActivityDest(id)) },
         )
     }
-    composable<WalletActivityDest> { WalletActivityRoute(onBack = back) }
+    composable<WalletActivityDest> { entry -> WalletActivityRoute(onBack = { navController.navigateBack(entry) }) }
 
-    composable<BudgetDest> { BudgetSettingsRoute(onBack = back) }
-    composable<FinancialDest> { FinancialDetailRoute(onBack = back) }
+    composable<BudgetDest> { entry -> BudgetSettingsRoute(onBack = { navController.navigateBack(entry) }) }
+    composable<FinancialDest> { entry -> FinancialDetailRoute(onBack = { navController.navigateBack(entry) }) }
 }

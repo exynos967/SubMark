@@ -74,6 +74,7 @@ data class IconPickerUiState(
     val saving: Boolean = false,
     /** Preview / confirm. */
     val picked: IconChoice? = null,
+    val completed: Boolean = false,
 )
 
 /** A trimmed emoji palette covering common subscription categories; free input is supported too. */
@@ -278,15 +279,20 @@ class IconPickerViewModel @Inject constructor(
 
     /** Finalize: show a small confirm when the choice is remote/photo; symbols/emoji finish right away. */
     private fun confirm(choice: IconChoice, unused: String? = null) {
+        if (local.value.completed) return
         when (choice.type) {
-            IconType.SYMBOL, IconType.EMOJI -> viewModelScope.launch { resultCh.send(choice) }
+            IconType.SYMBOL, IconType.EMOJI -> {
+                set { copy(completed = true) }
+                viewModelScope.launch { resultCh.send(choice) }
+            }
             else -> set { copy(picked = choice) }
         }
     }
 
     fun confirmPicked() {
+        if (local.value.completed) return
         val choice = local.value.picked ?: return
-        set { copy(picked = null) }
+        set { copy(picked = null, completed = true) }
         viewModelScope.launch { resultCh.send(choice) }
     }
 

@@ -36,6 +36,7 @@ import io.github.submark.core.ui.navigation.SubscriptionDetailRoute
 import io.github.submark.core.ui.util.colorFromHex
 import io.github.submark.feature.subscriptions.R
 import io.github.submark.feature.subscriptions.ui.common.SubscriptionItemCard
+import io.github.submark.feature.subscriptions.ui.manage.ManageLogic
 
 @Composable
 fun TagFolderScreenRoute(onBack: () -> Unit, onNavigate: (Any) -> Unit) {
@@ -99,7 +100,7 @@ private fun FolderHeader(state: TagFolderUiState) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SubscriptionIcon(
-                    type = IconType.SYMBOL,
+                    type = ManageLogic.folderIconType(folder.iconValue) ?: IconType.SYMBOL,
                     value = folder.iconValue ?: "folder",
                     fallbackName = folder.name,
                     size = 48.dp,

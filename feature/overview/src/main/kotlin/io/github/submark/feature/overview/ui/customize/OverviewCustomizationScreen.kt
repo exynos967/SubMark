@@ -128,7 +128,7 @@ private fun OverviewCustomizationScreen(
             }
 
             // ── Empty warning ──────────────────────────────────────────────
-            if (uiState.items.none { it.visible }) {
+            if (!uiState.loading && uiState.items.isNotEmpty() && uiState.items.none { it.visible }) {
                 item {
                     Text(
                         stringResource(R.string.overview_at_least_one),

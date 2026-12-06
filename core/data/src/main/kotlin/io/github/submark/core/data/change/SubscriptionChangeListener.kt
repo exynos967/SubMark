@@ -1,6 +1,7 @@
 package io.github.submark.core.data.change
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,8 +22,13 @@ class ChangeNotifier @Inject constructor(
     suspend fun notifyChanged(ids: Set<String>?) {
         if (ids != null && ids.isEmpty()) return
         listeners.forEach { listener ->
-            runCatching { listener.onSubscriptionsChanged(ids) }
-                .onFailure { Log.w(TAG, "listener ${listener::class.java.simpleName} failed", it) }
+            try {
+                listener.onSubscriptionsChanged(ids)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "listener ${listener::class.java.simpleName} failed", t)
+            }
         }
     }
 
