@@ -2,6 +2,7 @@ package io.github.submark.feature.widget
 
 import io.github.submark.core.domain.BillingCalculator
 import io.github.submark.core.domain.CostCalculator
+import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -29,6 +30,7 @@ data class UpcomingRow(
     val currencyCode: String,
     val dueLabel: DueLabel,
     val overdue: Boolean,
+    val canMarkPaid: Boolean = true,
 )
 
 data class UpcomingWidgetState(
@@ -46,6 +48,7 @@ data class SpendingSummaryState(
     /** Fraction of the monthly budget used (null = no budget set). */
     val budgetUsage: BigDecimal?,
     val overBudget: Boolean,
+    val defaultCurrencyCode: String = "USD",
 )
 
 /** Data shaping for the Glance widgets; pure so it is unit-testable. */
@@ -96,6 +99,7 @@ object WidgetData {
                 currencyCode = sub.currencyCode,
                 dueLabel = dueLabel(sub.nextPaymentDate, today),
                 overdue = BillingCalculator.isOverdue(sub, today),
+                canMarkPaid = sub.renewalType != RenewalType.TRIAL && BillingCalculator.cycleLength(sub) != null,
             )
         }
         val total = eligible
@@ -115,6 +119,7 @@ object WidgetData {
         today: LocalDate,
         annualBudget: BigDecimal?,
         convert: (BigDecimal, String) -> BigDecimal?,
+        defaultCurrencyCode: String = "USD",
         userShares: Map<String, BigDecimal> = emptyMap(),
     ): SpendingSummaryState {
         val monthEnd = today.withDayOfMonth(today.lengthOfMonth())
@@ -141,6 +146,7 @@ object WidgetData {
             activeCount = active.size,
             budgetUsage = usage,
             overBudget = usage != null && usage > BigDecimal.ONE,
+            defaultCurrencyCode = defaultCurrencyCode,
         )
     }
 

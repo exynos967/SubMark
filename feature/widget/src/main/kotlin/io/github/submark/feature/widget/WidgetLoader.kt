@@ -12,6 +12,7 @@ import io.github.submark.core.data.service.SharedService
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.ui.format.MoneyFormatter
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import kotlinx.coroutines.flow.first
 import java.math.BigDecimal
 import java.util.Locale
@@ -34,18 +35,22 @@ class WidgetLoader(private val context: Context) {
     }
 
     suspend fun upcoming(limit: Int): UpcomingWidgetState {
-        val subs = entry.subscriptionRepository().getAll()
+        val allSettings = entry.settingsRepository().settings.first()
+        val showChildren = allSettings.subscriptions.showChildSubscriptions
+        val subs = entry.subscriptionRepository().getAll().filter { it.parentId == null || showChildren }
         val converter = entry.currencyRepository().converter()
-        val defaultCode = entry.settingsRepository().settings.first().money.defaultCurrencyCode
+        val defaultCode = allSettings.money.defaultCurrencyCode
         val today = entry.timeProvider().today()
         val shares = entry.sharedService().observeUserShares().first()
         return WidgetData.upcoming(subs, today, limit, { amount, code -> converter.convert(amount, code, defaultCode) }, defaultCode, shares)
     }
 
     suspend fun spendingSummary(): SpendingSummaryState {
-        val subs = entry.subscriptionRepository().getAll()
+        val allSettings = entry.settingsRepository().settings.first()
+        val showChildren = allSettings.subscriptions.showChildSubscriptions
+        val subs = entry.subscriptionRepository().getAll().filter { it.parentId == null || showChildren }
         val converter = entry.currencyRepository().converter()
-        val money = entry.settingsRepository().settings.first().money
+        val money = allSettings.money
         val today = entry.timeProvider().today()
         val shares = entry.sharedService().observeUserShares().first()
         return WidgetData.spendingSummary(
@@ -53,6 +58,7 @@ class WidgetLoader(private val context: Context) {
             today = today,
             annualBudget = money.annualBudget,
             convert = { amount, code -> converter.convert(amount, code, money.defaultCurrencyCode) },
+            defaultCurrencyCode = money.defaultCurrencyCode,
             userShares = shares,
         )
     }
@@ -62,14 +68,8 @@ class WidgetLoader(private val context: Context) {
 }
 
 /** Intent the widgets fire to open the app (and optionally a subscription) in the launcher activity. */
-fun openAppIntent(context: Context, subscriptionId: String?): Intent {
-    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        ?: Intent().setPackage(context.packageName)
-    launch.action = Intent.ACTION_VIEW
-    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    if (subscriptionId != null) launch.putExtra(SUBSCRIPTION_ID_EXTRA, subscriptionId)
-    return launch
-}
+fun openAppIntent(context: Context, subscriptionId: String?): Intent =
+    AppLaunchIntents.mainActivityIntent(context, subscriptionId = subscriptionId)
 
 /** Extra the launcher activity reads to route to a subscription detail (shared with notifications). */
-const val SUBSCRIPTION_ID_EXTRA = "submark.subscriptionId"
+const val SUBSCRIPTION_ID_EXTRA = AppLaunchIntents.EXTRA_SUBSCRIPTION_ID

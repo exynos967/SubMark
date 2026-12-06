@@ -2,6 +2,7 @@ package io.github.submark.feature.widget
 
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.model.BillingCycle
+import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -138,5 +139,23 @@ class WidgetDataTest {
         val state = WidgetData.spendingSummary(listOf(paused), today, null, identity)
         assertThat(state.projectedThisMonth).isNull()
         assertThat(state.activeCount).isEqualTo(0)
+    }
+
+    @Test
+    fun `upcoming marks trial and cycle-less subscriptions as not markable paid`() {
+        val regular = sub("r")
+        val trial = sub("t", next = today.plusDays(3)).copy(renewalType = RenewalType.TRIAL)
+        val noCycle = sub("n", next = today.plusDays(4), cycle = null)
+        val state = WidgetData.upcoming(listOf(regular, trial, noCycle), today, 10, identity)
+        val byId = state.rows.associateBy { it.id }
+        assertThat(byId.getValue("r").canMarkPaid).isTrue()
+        assertThat(byId.getValue("t").canMarkPaid).isFalse()
+        assertThat(byId.getValue("n").canMarkPaid).isFalse()
+    }
+
+    @Test
+    fun `spendingSummary preserves defaultCurrencyCode`() {
+        val state = WidgetData.spendingSummary(emptyList(), today, null, identity, defaultCurrencyCode = "CNY")
+        assertThat(state.defaultCurrencyCode).isEqualTo("CNY")
     }
 }

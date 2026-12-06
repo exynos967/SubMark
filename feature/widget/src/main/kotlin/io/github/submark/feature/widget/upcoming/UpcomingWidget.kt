@@ -1,6 +1,7 @@
 package io.github.submark.feature.widget.upcoming
 
 import android.content.Context
+import android.widget.Toast
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -47,6 +48,8 @@ import io.github.submark.feature.widget.UpcomingWidgetState
 import io.github.submark.feature.widget.WidgetLoader
 import io.github.submark.feature.widget.openAppIntent
 import io.github.submark.core.ui.format.MoneyFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class UpcomingWidget : GlanceAppWidget() {
@@ -57,13 +60,17 @@ class UpcomingWidget : GlanceAppWidget() {
         val state = runCatching { WidgetLoader(context).upcoming(limit = MAX_ROWS) }.getOrNull()
         provideContent {
             GlanceTheme {
-                val width = LocalSize.current.width
-                val compact = width < MEDIUM_WIDTH
-                val showMarkPaid = width >= MARK_PAID_MIN_WIDTH
+                val size = LocalSize.current
+                val rowLimit = when {
+                    size.height >= LARGE.height -> MAX_ROWS
+                    size.width < MEDIUM_WIDTH -> COMPACT_ROWS
+                    else -> MEDIUM_ROWS
+                }
+                val showMarkPaid = size.width >= MARK_PAID_MIN_WIDTH
                 if (state == null) {
                     ErrorContent(context)
                 } else {
-                    Content(context, state, compact, showMarkPaid)
+                    Content(context, state, rowLimit, showMarkPaid)
                 }
             }
         }
@@ -83,7 +90,7 @@ private const val COMPACT_ROWS = 3
 private const val MEDIUM_ROWS = 6
 
 @androidx.compose.runtime.Composable
-private fun Content(context: Context, state: UpcomingWidgetState, compact: Boolean, showMarkPaid: Boolean) {
+private fun Content(context: Context, state: UpcomingWidgetState, rowLimit: Int, showMarkPaid: Boolean) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -107,7 +114,7 @@ private fun Content(context: Context, state: UpcomingWidgetState, compact: Boole
             }
             state.total?.let {
                 Text(
-                    MoneyFormatter.format(it, "", locale = Locale.getDefault()),
+                    MoneyFormatter.format(it, state.defaultCurrencyCode, locale = Locale.getDefault()),
                     style = TextStyle(fontWeight = FontWeight.Bold, color = GlanceTheme.colors.primary),
                     maxLines = 1,
                 )
@@ -122,9 +129,8 @@ private fun Content(context: Context, state: UpcomingWidgetState, compact: Boole
                 }
             }
         } else {
-            val limit = if (compact) COMPACT_ROWS else MEDIUM_ROWS
             LazyColumn(GlanceModifier.fillMaxSize()) {
-                items(state.rows.take(limit), itemId = { it.id.hashCode().toLong() }) { row ->
+                items(state.rows.take(rowLimit), itemId = { it.id.hashCode().toLong() }) { row ->
                     UpcomingRowView(context, row, showMarkPaid)
                 }
             }
@@ -169,7 +175,7 @@ private fun UpcomingRowView(context: Context, row: UpcomingRow, showMarkPaid: Bo
             style = TextStyle(color = GlanceTheme.colors.onBackground),
             maxLines = 1,
         )
-        if (showMarkPaid) {
+        if (showMarkPaid && row.canMarkPaid) {
             Spacer(GlanceModifier.width(8.dp))
             Box(
                 contentAlignment = Alignment.Center,
@@ -225,7 +231,9 @@ class MarkPaidCallback : ActionCallback {
         val service = EntryPointAccessors.fromApplication(context, MarkPaidEntryPoint::class.java).subscriptionService()
         val result = service.markPaid(id, newCycle = false, source = PaymentSource.WIDGET)
         val textRes = if (result.isSuccess) R.string.widget_marked_paid else R.string.widget_mark_failed
-        android.widget.Toast.makeText(context, context.getString(textRes, name), android.widget.Toast.LENGTH_SHORT).show()
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, context.getString(textRes, name), Toast.LENGTH_SHORT).show()
+        }
         // The change listener triggers a refresh; update eagerly too.
         UpcomingWidget().update(context, glanceId)
     }

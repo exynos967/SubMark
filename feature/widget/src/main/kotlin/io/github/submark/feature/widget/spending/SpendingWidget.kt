@@ -85,7 +85,7 @@ private fun Content(context: Context, state: SpendingSummaryState) {
                     maxLines = 1,
                 )
                 Text(
-                    state.projectedThisMonth?.let { MoneyFormatter.format(it, "", locale = Locale.getDefault()) }
+                    state.projectedThisMonth?.let { MoneyFormatter.format(it, state.defaultCurrencyCode, locale = Locale.getDefault()) }
                         ?: context.getString(R.string.widget_unknown_date),
                     style = TextStyle(fontWeight = FontWeight.Bold, color = GlanceTheme.colors.primary),
                     maxLines = 1,
