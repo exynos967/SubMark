@@ -64,10 +64,23 @@ internal class WalletLedger @Inject constructor(
         if (original.status != WalletTxnStatus.COMMITTED) return null
         val wallet = walletDao.get(original.walletId) ?: return null
         if (wallet.deletedAt != null) return null
+        val reversalDelta = original.signedDelta.negate()
+        if (reversalDelta.signum() < 0) {
+            val after = wallet.balance + reversalDelta
+            val violates = when (wallet.kind) {
+                WalletKind.BALANCE_TRACKED -> after.signum() < 0
+                WalletKind.CREDIT -> {
+                    val limit = wallet.creditLimit
+                    limit != null && after < limit.negate()
+                }
+                WalletKind.SETTLEMENT_ONLY -> false
+            }
+            if (violates) abort(InvalidReason.BALANCE_WOULD_BE_NEGATIVE)
+        }
         walletDao.upsertTransaction(original.copy(status = WalletTxnStatus.REVERSED))
         val type = if (original.type == WalletTxnType.EXPENSE) WalletTxnType.REFUND else WalletTxnType.ADJUSTMENT
         val link = Link(original.subscriptionId, original.paymentRecordId)
-        return post(wallet, type, original.amount, original.signedDelta.negate(), link, note, time.now(), reverses = original.id)
+        return post(wallet, type, original.amount, reversalDelta, link, note, time.now(), reverses = original.id)
     }
 
     /** Why [wallet] cannot pay [amount] in [currencyCode], or null if it can. */

@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.submark.core.data.repository.SubscriptionItem
 import io.github.submark.core.data.settings.ListSettings
+import io.github.submark.core.domain.BillingCalculator
 import io.github.submark.core.model.BillingCycle
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
@@ -55,7 +56,7 @@ object SubscriptionCardModel {
         sub.status == SubscriptionStatus.ACTIVE &&
             sub.kind == SubscriptionKind.REGULAR &&
             sub.nextPaymentDate != null && sub.renewalType != RenewalType.TRIAL &&
-            (sub.billingCycle != null || sub.isSingleCycle)
+            BillingCalculator.cycleLength(sub) != null
 }
 
 /** Formats a date compactly ("Mar 3") within [today]'s year, else with the year. */

@@ -237,4 +237,62 @@ class PaymentProjectionTest {
         assertThat(points[0].total.compareTo(BigDecimal("19.98"))).isEqualTo(0)
         assertThat(points[1].total.compareTo(BigDecimal("9.99"))).isEqualTo(0)
     }
+
+    @Test
+    fun `bundle child payments are excluded when includeChildren is false`() {
+        val main = sub(id = "main", price = BigDecimal("19.95"), next = LocalDate.of(2026, 11, 1))
+        val child = sub(id = "child", price = BigDecimal("9.99"), parentId = "main", next = LocalDate.of(2026, 11, 1))
+        val mainPay = payment("main", LocalDate.of(2026, 10, 1), BigDecimal("19.95"))
+        val childPay = payment("child", LocalDate.of(2026, 10, 1), BigDecimal("9.99"))
+            .copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+
+        val report = PaymentProjection.project(
+            subs = listOf(main, child),
+            payments = listOf(mainPay, childPay),
+            from = LocalDate.of(2026, 10, 1),
+            to = LocalDate.of(2026, 10, 31),
+            today = today,
+            defaultCode = "USD",
+            converter = identity,
+            includeChildren = false,
+        )
+        assertThat(report.paid.compareTo(BigDecimal("19.95"))).isEqualTo(0)
+    }
+
+    @Test
+    fun `subscription with null nextPaymentDate does not re-project historical occurrences`() {
+        val finished = sub(
+            id = "fin",
+            anchor = LocalDate.of(2026, 8, 1),
+            next = null,
+            endDate = LocalDate.of(2026, 10, 31),
+        )
+        val report = PaymentProjection.project(
+            subs = listOf(finished),
+            payments = emptyList(),
+            from = LocalDate.of(2026, 8, 1),
+            to = LocalDate.of(2026, 10, 31),
+            today = today,
+            defaultCode = "USD",
+            converter = identity,
+        )
+        assertThat(report.byDate).isEmpty()
+        assertThat(report.scheduled.compareTo(BigDecimal.ZERO)).isEqualTo(0)
+    }
+
+    @Test
+    fun `coming up includes genuinely overdue occurrences before today`() {
+        val pastOverdue = sub(id = "late", anchor = LocalDate.of(2026, 9, 5), next = LocalDate.of(2026, 10, 5))
+        val report = PaymentProjection.project(
+            subs = listOf(pastOverdue),
+            payments = emptyList(),
+            from = LocalDate.of(2026, 10, 1),
+            to = LocalDate.of(2026, 11, 30),
+            today = today,
+            defaultCode = "USD",
+            converter = identity,
+        )
+        val list = PaymentProjection.comingUp(report, today)
+        assertThat(list.map { it.subscription.id }).containsExactly("late")
+    }
 }

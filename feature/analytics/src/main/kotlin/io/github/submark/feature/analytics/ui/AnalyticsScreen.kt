@@ -286,7 +286,7 @@ private fun TrendSection(
                     onSelect = { selectedIndex = it },
                     valueLabel = {
                         MoneyFormatter.format(
-                            amount = BigDecimal(it),
+                            amount = BigDecimal.valueOf(it),
                             currencyCode = uiState.defaultCurrencyCode,
                             symbol = symbol,
                             locale = locale,
@@ -404,7 +404,7 @@ private fun CategorySection(
                     entries = entries,
                     valueLabel = {
                         MoneyFormatter.format(
-                            amount = BigDecimal(it),
+                            amount = BigDecimal.valueOf(it),
                             currencyCode = uiState.defaultCurrencyCode,
                             symbol = symbol,
                             locale = donutLocale,
@@ -413,7 +413,7 @@ private fun CategorySection(
                     },
                     centerLabel = stringResource(R.string.analytics_trend_total),
                     centerValue = formatMoney(
-                        entries.fold(BigDecimal.ZERO) { a, b -> a + BigDecimal(b.value) },
+                        uiState.categoryTotals.fold(BigDecimal.ZERO) { a, b -> a + b.amount },
                         uiState.defaultCurrencyCode, symbol, hideDecimals = uiState.hideDecimalPlaces,
                     ),
                 )

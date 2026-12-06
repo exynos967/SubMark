@@ -82,6 +82,7 @@ class CalendarViewModel @Inject constructor(
 
     private val scenarioFlow = MutableStateFlow<CalendarScenario?>(null)
     private val markTargetFlow = MutableStateFlow<MarkTarget?>(null)
+    @Volatile private var latestUserShares: Map<String, BigDecimal> = emptyMap()
     private val snackbarChannel = Channel<SnackbarMessage>(Channel.BUFFERED)
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
 
@@ -107,6 +108,7 @@ class CalendarViewModel @Inject constructor(
                 combine(currencies.observeCurrencies(), currencies.observeConverter(), ::Pair),
                 shared.observeUserShares(),
             ) { subs, cats, payList, (curList, converter), userShares ->
+                latestUserShares = userShares
                 buildState(env, today, subs, cats, payList, curList, converter, userShares)
             }
         }
@@ -209,11 +211,12 @@ class CalendarViewModel @Inject constructor(
 
     /** Open the mark-paid dialog for [occurrence]. */
     fun requestMarkPaid(occurrence: Occurrence) {
+        if (!occurrence.canMarkPaid) return
         val sub = occurrence.subscription
         markTargetFlow.value = MarkTarget(
             subscriptionId = sub.id,
             name = sub.name,
-            amount = occurrence.amount ?: sub.price,
+            amount = latestUserShares[sub.id] ?: sub.price,
             currencyCode = sub.currencyCode,
             dueDate = occurrence.date,
         )

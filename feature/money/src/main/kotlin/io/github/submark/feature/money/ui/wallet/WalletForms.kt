@@ -236,7 +236,7 @@ fun WalletFormSheet(
                     }
                 }
             }
-            if (form.id != null && form.active) {
+            if (form.id != null) {
                 SettingsSwitchRow(
                     title = stringResource(R.string.money_wallet_active),
                     subtitle = stringResource(if (form.linkedCount > 0) R.string.money_wallet_active_linked else R.string.money_wallet_active_none),

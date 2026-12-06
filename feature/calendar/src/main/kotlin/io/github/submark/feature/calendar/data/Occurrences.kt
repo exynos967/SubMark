@@ -6,6 +6,7 @@ import io.github.submark.core.model.Category
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -26,6 +27,11 @@ data class Occurrence(
     val scheduled: Boolean = false,
 ) {
     val paid: Boolean get() = payment != null
+
+    val canMarkPaid: Boolean
+        get() = !paid &&
+            subscription.renewalType != RenewalType.TRIAL &&
+            date == subscription.nextPaymentDate
 
     fun isOverdue(today: LocalDate): Boolean = scheduled && !paid && date < today
 }

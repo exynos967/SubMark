@@ -161,18 +161,31 @@ class PaymentService @Inject internal constructor(
         val remaining = paymentDao.getForSubscription(sub.id)
         val latestAffecting = (remaining + record).filter(::affectsDates).maxByOrNull { it.createdAt }
         val reverted = if (latestAffecting?.id == record.id && sub.updatedAt <= record.createdAt) {
+            // Preserve the original cycle anchor (e.g. Jan 31) unless this payment explicitly re-anchored it.
+            val reanchoredByRecord = sub.cycleAnchorDate == record.paymentDate ||
+                (record.dateAdjustmentMode == DateAdjustmentMode.NEXT_BILLING && sub.cycleAnchorDate == record.adjustmentTargetDate)
+            val restoredAnchor = if (reanchoredByRecord) {
+                record.prevLastPaymentDate ?: record.prevNextPaymentDate ?: sub.cycleAnchorDate
+            } else {
+                sub.cycleAnchorDate
+            }
+            val nextUpdatedAt = remaining.filter(::affectsDates).maxOfOrNull { it.createdAt } ?: time.now()
             sub.copy(
                 endDate = record.prevEndDate,
                 nextPaymentDate = record.prevNextPaymentDate,
                 lastPaymentDate = record.prevLastPaymentDate,
-                cycleAnchorDate = record.prevNextPaymentDate ?: sub.cycleAnchorDate,
+                cycleAnchorDate = restoredAnchor,
+                updatedAt = nextUpdatedAt,
             )
         } else if (record.status == PaymentStatus.SUCCESS && record.paymentDate == sub.lastPaymentDate) {
-            sub.copy(lastPaymentDate = remaining.filter(::countsAsLastPayment).maxOfOrNull { it.paymentDate })
+            sub.copy(
+                lastPaymentDate = remaining.filter(::countsAsLastPayment).maxOfOrNull { it.paymentDate },
+                updatedAt = time.now(),
+            )
         } else {
             return
         }
-        subscriptionDao.upsert(reverted.copy(updatedAt = time.now()))
+        subscriptionDao.upsert(reverted)
     }
 
     private suspend fun addInTx(input: NewPayment): AddPaymentOutcome {

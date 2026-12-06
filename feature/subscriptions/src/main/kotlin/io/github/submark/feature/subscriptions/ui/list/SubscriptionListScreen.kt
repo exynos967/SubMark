@@ -106,6 +106,7 @@ import io.github.submark.feature.subscriptions.R
 import io.github.submark.feature.subscriptions.ui.common.SubscriptionItemCard
 import io.github.submark.feature.subscriptions.ui.common.SubscriptionCardModel
 import io.github.submark.feature.subscriptions.ui.common.TagPickerSheet
+import io.github.submark.feature.subscriptions.ui.manage.ManageLogic
 import java.math.BigDecimal
 import io.github.submark.core.ui.R as CoreR
 
@@ -478,7 +479,7 @@ private fun FolderCard(entry: FolderEntry, state: SubscriptionListUiState, onCli
     ) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             SubscriptionIcon(
-                type = IconType.SYMBOL,
+                type = ManageLogic.folderIconType(folder.iconValue) ?: IconType.SYMBOL,
                 value = folder.iconValue ?: "folder",
                 fallbackName = folder.name,
                 size = 40.dp,
@@ -585,7 +586,7 @@ private fun ListDialogs(state: SubscriptionListUiState, actions: SubscriptionLis
             } else {
                 MarkPaidDialog(
                     name = sub.name,
-                    amountText = formatMoney(sub.price, sub.currencyCode, state.symbols[sub.currencyCode]),
+                    amountText = formatMoney(dialog.item.ownPrice, sub.currencyCode, state.symbols[sub.currencyCode]),
                     dueDate = due,
                     today = state.today,
                     onConfirm = { actions.onMarkPaid(dialog.item, it) },

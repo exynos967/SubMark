@@ -3,6 +3,7 @@ package io.github.submark.core.domain
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
+import io.github.submark.core.model.PaymentSource
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -88,6 +89,7 @@ object PaymentProjection {
             .forEach { record ->
                 val sub = subscriptionById[record.subscriptionId] ?: return@forEach
                 if (sub.kind == SubscriptionKind.WISHLIST) return@forEach
+                if (!includeChildren && (sub.parentId != null || record.source == PaymentSource.BUNDLE_SYNC)) return@forEach
                 val defaultAmount = converter.convert(record.amount, record.currencyCode, defaultCode)
                 byDate.getOrPut(record.paymentDate) { mutableListOf() }.add(
                     PaymentOccurrence(
@@ -116,15 +118,14 @@ object PaymentProjection {
                 val end = sub.endDate
                 if (end != null && end < from) return@forEach
                 val rangeEnd = if (end != null) minOf(end, to) else to
-                val next = sub.nextPaymentDate
+                val next = sub.nextPaymentDate ?: return@forEach
                 // Outstanding dues only: occurrences at/after the stored next date.
-                val lower = if (next != null && next > from) next else from
+                val lower = if (next > from) next else from
                 if (lower > rangeEnd) return@forEach
-                val nextMatchesAnchor = next != null &&
-                    BillingCalculator.occurrencesBetween(
-                        anchor, cycle, next, next,
-                    ).isNotEmpty()
-                val scheduleAnchor = if (next != null && next <= rangeEnd && !nextMatchesAnchor) next else anchor
+                val nextMatchesAnchor = BillingCalculator.occurrencesBetween(
+                    anchor, cycle, next, next,
+                ).isNotEmpty()
+                val scheduleAnchor = if (next <= rangeEnd && !nextMatchesAnchor) next else anchor
                 BillingCalculator.occurrencesBetween(
                     anchor = scheduleAnchor, cycle = cycle, from = lower, to = rangeEnd,
                 ).forEach { date ->
@@ -163,11 +164,11 @@ object PaymentProjection {
         return Report(byDate = byDate, paid = paidTotal(all), scheduled = scheduledTotal(all))
     }
 
-    /** All unpaid occurrences from today (inclusive) within the next [windowDays]. */
+    /** All unpaid occurrences up to [today] + [windowDays] (including overdue ones). */
     fun comingUp(report: Report, today: LocalDate, windowDays: Int = 7): List<PaymentOccurrence> {
         val end = today.plusDays(windowDays.toLong())
         return report.byDate.toSortedMap()
-            .filterKeys { it >= today && it <= end }
+            .filterKeys { it <= end }
             .flatMap { (_, list) -> list }
             .filter { it.scheduled && !it.paid }
             .sortedWith(compareBy<PaymentOccurrence> { it.date }.thenBy { it.subscription.name.lowercase() })

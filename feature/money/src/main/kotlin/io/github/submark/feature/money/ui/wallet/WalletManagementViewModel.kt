@@ -155,22 +155,27 @@ class WalletManagementViewModel @Inject constructor(
     fun openCreate() = form.update { WalletFormState(currencyCode = uiState.value.env.defaultCode) }
 
     fun openEdit(wallet: Wallet) {
-        form.value = WalletFormState()
+        form.value = WalletFormState(
+            id = wallet.id,
+            name = wallet.name,
+            kind = wallet.kind,
+            currencyCode = wallet.currencyCode,
+            currencyLocked = true,
+            creditText = wallet.creditLimit?.stripTrailingZeros()?.toPlainString().orEmpty(),
+            colorHex = wallet.colorHex,
+            iconValue = wallet.iconValue,
+            active = wallet.isActive,
+        )
         viewModelScope.launch {
             val locked = wallets.isCurrencyLocked(wallet.id)
             val linked = linkedCount(wallet.id)
-            form.value = WalletFormState(
-                id = wallet.id,
-                name = wallet.name,
-                kind = wallet.kind,
-                currencyCode = wallet.currencyCode,
-                currencyLocked = locked,
-                creditText = wallet.creditLimit?.stripTrailingZeros()?.toPlainString().orEmpty(),
-                colorHex = wallet.colorHex,
-                iconValue = wallet.iconValue,
-                active = wallet.isActive,
-                linkedCount = linked,
-            )
+            form.update { current ->
+                if (current?.id == wallet.id) {
+                    current.copy(currencyLocked = locked, linkedCount = linked)
+                } else {
+                    current
+                }
+            }
         }
     }
 
@@ -191,7 +196,7 @@ class WalletManagementViewModel @Inject constructor(
         if (error != null) return form.update { it?.copy(error = error) }
         form.update { it?.copy(saving = true) }
         viewModelScope.launch {
-            val result = if (f.id == null) {
+            val result: DataResult<*> = if (f.id == null) {
                 wallets.create(
                     name = f.name,
                     kind = f.kind,
@@ -207,7 +212,7 @@ class WalletManagementViewModel @Inject constructor(
                     form.update { it?.copy(saving = false, error = DataError.NotFound.toUiText()) }
                     return@launch
                 }
-                wallets.update(
+                val updated = wallets.update(
                     current.copy(
                         name = f.name,
                         kind = f.kind,
@@ -218,6 +223,11 @@ class WalletManagementViewModel @Inject constructor(
                         iconValue = f.iconValue,
                     ),
                 )
+                if (updated is DataResult.Success && f.active != current.isActive) {
+                    if (f.active) wallets.reactivate(f.id) else wallets.deactivate(f.id)
+                } else {
+                    updated
+                }
             }
             when (result) {
                 is DataResult.Success -> {

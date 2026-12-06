@@ -62,7 +62,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.data.settings.CalendarMode
 import io.github.submark.core.data.settings.TimelinePeriod
 import io.github.submark.core.ui.component.MarkPaidDialog
@@ -112,7 +112,7 @@ fun CalendarRoute(
     onAddSubscription: () -> Unit,
     viewModel: CalendarViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     SnackbarEffect(messages = viewModel.snackbars, hostState = snackbarHostState)
@@ -653,7 +653,7 @@ private fun TimelineRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { if (!occ.paid) onMarkPaid(occ) }
+            .clickable(enabled = occ.canMarkPaid) { onMarkPaid(occ) }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -742,7 +742,7 @@ private fun TimelineRow(
         }
 
         // Mark-paid indicator
-        if (!occ.paid) {
+        if (occ.canMarkPaid) {
             Spacer(Modifier.width(8.dp))
             Icon(
                 Icons.Rounded.CheckCircle,

@@ -94,9 +94,16 @@ class WalletService @Inject internal constructor(
         if (wallet.name.isBlank()) abort(InvalidReason.BLANK_NAME)
         if (wallet.currencyCode != current.currencyCode && walletDao.countTransactions(wallet.id) > 0) abort(InvalidReason.CURRENCY_LOCKED)
         validateCreditLimit(wallet.kind, wallet.creditLimit)
+        val effectiveLimit = wallet.creditLimit.takeIf { wallet.kind == WalletKind.CREDIT }
+        if (wallet.kind == WalletKind.BALANCE_TRACKED && current.balance.signum() < 0) {
+            abort(InvalidReason.BALANCE_WOULD_BE_NEGATIVE)
+        }
+        if (wallet.kind == WalletKind.CREDIT && effectiveLimit != null && current.balance < effectiveLimit.negate()) {
+            abort(InvalidReason.BALANCE_WOULD_BE_NEGATIVE)
+        }
         current.copy(
             name = wallet.name.trim(), kind = wallet.kind, currencyCode = wallet.currencyCode,
-            creditLimit = wallet.creditLimit.takeIf { wallet.kind == WalletKind.CREDIT },
+            creditLimit = effectiveLimit,
             colorHex = wallet.colorHex, iconValue = wallet.iconValue, sortOrder = wallet.sortOrder, updatedAt = time.now(),
         ).also { walletDao.upsert(it) }
     }

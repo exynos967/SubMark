@@ -128,6 +128,7 @@ class OverviewViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val markTargetFlow = MutableStateFlow<MarkTarget?>(null)
+    @Volatile private var latestUserShares: Map<String, BigDecimal> = emptyMap()
     private val snackbarChannel = Channel<SnackbarMessage>(Channel.BUFFERED)
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
 
@@ -144,9 +145,10 @@ class OverviewViewModel @Inject constructor(
     ) { s, mark -> Env(s, time.today(), mark) }
         .flatMapLatest { env ->
             val (periodStart, periodEnd) = periodRange(env.settings.overview.period, env.today)
+            val paymentFrom = minOf(periodStart.minusMonths(3), LocalDate.of(env.today.year, 1, 1))
             combine(
                 subscriptions.observeAll(),
-                payments.observeBetween(periodStart.minusMonths(3), periodEnd),
+                payments.observeBetween(paymentFrom, periodEnd),
                 currencies.observeCurrencies(),
                 currencies.observeConverter(),
                 walletService.observeWallets(),
@@ -167,6 +169,7 @@ class OverviewViewModel @Inject constructor(
                 val priceSummary = values[5] as io.github.submark.feature.overview.data.PriceMonitorSummary
                 @Suppress("UNCHECKED_CAST")
                 val userShares = values[6] as Map<String, BigDecimal>
+                latestUserShares = userShares
                 buildState(env, subs, payList, curList, converter, wallets, priceSummary, userShares)
             }
         }
@@ -297,7 +300,7 @@ class OverviewViewModel @Inject constructor(
         markTargetFlow.value = MarkTarget(
             subscriptionId = sub.id,
             name = sub.name,
-            amount = occurrence.amount ?: sub.price,
+            amount = latestUserShares[sub.id] ?: sub.price,
             currencyCode = sub.currencyCode,
             dueDate = occurrence.date,
         )

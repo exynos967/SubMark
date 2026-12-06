@@ -40,6 +40,7 @@ import io.github.submark.feature.analytics.data.radarMetrics
 import io.github.submark.feature.analytics.data.trendStats
 import io.github.submark.feature.analytics.data.yearlyTrend
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -137,7 +138,7 @@ class AnalyticsViewModel @Inject constructor(
         val categoryExpanded: Boolean,
     )
 
-    val uiState: StateFlow<AnalyticsUiState> =
+    private val baseState: Flow<AnalyticsUiState> =
         combine(settings.settings, modeFlow, categoryExpandedFlow) { s, m, expanded -> Triple(s, m, expanded) }
             .flatMapLatest { (s, modeOverride, expanded) ->
                 combine(
@@ -159,7 +160,10 @@ class AnalyticsViewModel @Inject constructor(
                 }
             }
             .flatMapLatest { loaded -> flow { emit(buildState(loaded)) } }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnalyticsUiState())
+
+    val uiState: StateFlow<AnalyticsUiState> = combine(baseState, rateProgressFlow) { state, progress ->
+        state.copy(rateProgress = progress)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnalyticsUiState())
 
     private suspend fun buildState(loaded: Loaded): AnalyticsUiState {
         val s = loaded.settings

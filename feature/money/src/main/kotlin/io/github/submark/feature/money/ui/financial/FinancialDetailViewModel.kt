@@ -82,7 +82,7 @@ class FinancialDetailViewModel @Inject constructor(
         envSource.observe(),
     ) { (p, cf, ct), inputs, s, env ->
         FinancialDetailUiState(
-            loading = false,
+            loading = inputs.result == null && inputs.error == null,
             period = p,
             filter = s.money.financialDetailFilter,
             customFrom = cf,
