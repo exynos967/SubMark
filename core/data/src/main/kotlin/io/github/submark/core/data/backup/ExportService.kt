@@ -1,5 +1,6 @@
 package io.github.submark.core.data.backup
 
+import android.database.sqlite.SQLiteException
 import io.github.submark.core.data.change.ChangeNotifier
 import io.github.submark.core.data.network.AppInfo
 import io.github.submark.core.data.result.DataError
@@ -23,6 +24,7 @@ import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.database.dao.SubscriptionExtrasDao
 import io.github.submark.core.database.dao.TagDao
 import io.github.submark.core.database.dao.WalletDao
+import io.github.submark.core.model.ApiServiceType
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
@@ -86,9 +88,13 @@ class ExportService @Inject internal constructor(
         if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
         }
-        val result = tx.run {
-            if (mode == RestoreMode.EXACT) clearCoveredTables()
-            writeBundle(bundle, mode)
+        val result = try {
+            tx.run {
+                if (mode == RestoreMode.EXACT) clearCoveredTables()
+                writeBundle(bundle, mode)
+            }
+        } catch (e: SQLiteException) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         }
         if (result.isSuccess) {
             seeder.seed()
@@ -169,17 +175,57 @@ class ExportService @Inject internal constructor(
                 items.size
             }
         }
+        val existingTagsByName = if (mode == RestoreMode.EXACT) emptyMap() else tagDao.getAll().associateBy { it.name.lowercase() }
+        val tagIdRemap = mutableMapOf<String, String>()
+        val normalizedTags = buildList {
+            val seenNames = mutableSetOf<String>()
+            for (tag in b.tags) {
+                val key = tag.name.lowercase()
+                val existing = existingTagsByName[key]
+                if (existing != null && existing.id != tag.id) {
+                    tagIdRemap[tag.id] = existing.id
+                    if (mode == RestoreMode.REPLACE_MATCHING && seenNames.add(key)) {
+                        add(tag.copy(id = existing.id))
+                    }
+                } else if (seenNames.add(key)) {
+                    add(tag)
+                }
+            }
+        }
+        val normalizedFolderTags = b.tagFolderTags
+            .map { ft -> tagIdRemap[ft.tagId]?.let { ft.copy(tagId = it) } ?: ft }
+            .distinctBy { it.folderId to it.tagId }
+        val normalizedSubTags = b.subscriptionTags
+            .map { st -> tagIdRemap[st.tagId]?.let { st.copy(tagId = it) } ?: st }
+            .distinctBy { it.subscriptionId to it.tagId }
+
+        val existingBudgetsByType = if (mode == RestoreMode.EXACT) emptyMap() else apiBudgetDao.getAll().associateBy { it.serviceType }
+        val normalizedBudgets = buildList {
+            val seenTypes = mutableSetOf<ApiServiceType>()
+            for (cfg in b.apiBudgetConfigs) {
+                if (!seenTypes.add(cfg.serviceType)) continue
+                val existing = existingBudgetsByType[cfg.serviceType]
+                if (existing != null && existing.id != cfg.id) {
+                    if (mode == RestoreMode.REPLACE_MATCHING) {
+                        add(cfg.copy(id = existing.id))
+                    }
+                } else {
+                    add(cfg)
+                }
+            }
+        }
+
         put("categories", b.categories, categoryDao::insertIgnoreAll, categoryDao::upsertAll)
-        put("tags", b.tags, tagDao::insertIgnoreAll, tagDao::upsertAll)
+        put("tags", normalizedTags, tagDao::insertIgnoreAll, tagDao::upsertAll)
         put("tagFolders", b.tagFolders, tagDao::insertIgnoreFolders, tagDao::upsertFolders)
-        put("tagFolderTags", b.tagFolderTags, tagDao::insertIgnoreFolderTags, tagDao::upsertFolderTags)
+        put("tagFolderTags", normalizedFolderTags, tagDao::insertIgnoreFolderTags, tagDao::upsertFolderTags)
         put("customFields", b.customFields, customFieldDao::insertIgnoreAll, customFieldDao::upsertAll)
         put("customFieldOptions", b.customFieldOptions, customFieldDao::insertIgnoreOptions, customFieldDao::upsertOptions)
         put("paymentMethods", b.paymentMethods, paymentMethodDao::insertIgnoreAll, paymentMethodDao::upsertAll)
         put("currencies", b.currencies, currencyDao::insertIgnoreAll, currencyDao::upsertAll)
         put("wallets", b.wallets, walletDao::insertIgnoreAll, walletDao::upsertAll)
         put("subscriptions", b.subscriptions, subscriptionDao::insertIgnoreAll, subscriptionDao::upsertAll)
-        put("subscriptionTags", b.subscriptionTags, tagDao::insertIgnoreSubscriptionTags, tagDao::upsertSubscriptionTags)
+        put("subscriptionTags", normalizedSubTags, tagDao::insertIgnoreSubscriptionTags, tagDao::upsertSubscriptionTags)
         put("customFieldValues", b.customFieldValues, customFieldDao::insertIgnoreValues, customFieldDao::upsertValues)
         put("subscriptionPhotos", b.subscriptionPhotos, extrasDao::insertIgnorePhotos, extrasDao::upsertPhotos)
         put("customReminders", b.customReminders, extrasDao::insertIgnoreReminders, extrasDao::upsertReminders)
@@ -191,7 +237,7 @@ class ExportService @Inject internal constructor(
         put("priceRecords", b.priceRecords, priceMonitorDao::insertIgnoreRecords, priceMonitorDao::upsertRecords)
         put("popularRepositories", b.popularRepositories, popularRepositoryDao::insertIgnoreAll, popularRepositoryDao::upsertAll)
         put("iconRepositories", b.iconRepositories, iconRepositoryDao::insertIgnoreAll, iconRepositoryDao::upsertAll)
-        put("apiBudgetConfigs", b.apiBudgetConfigs, apiBudgetDao::insertIgnoreAll, apiBudgetDao::upsertAll)
+        put("apiBudgetConfigs", normalizedBudgets, apiBudgetDao::insertIgnoreAll, apiBudgetDao::upsertAll)
         put("serviceConnections", b.serviceConnections, serviceConnectionDao::insertIgnoreAll, serviceConnectionDao::upsertAll)
         return ImportResult(counts)
     }

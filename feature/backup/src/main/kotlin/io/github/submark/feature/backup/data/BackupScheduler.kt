@@ -83,6 +83,13 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
         WorkManager.getInstance(context).enqueueUniqueWork(runNowName(profileId), ExistingWorkPolicy.KEEP, request)
     }
 
+    /** Cancels both periodic and one-shot work for a deleted profile. */
+    fun cancel(context: Context, profileId: String) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(periodicName(profileId))
+        wm.cancelUniqueWork(runNowName(profileId))
+    }
+
     private fun constraints(profile: BackupProfile): Constraints =
         Constraints.Builder()
             .setRequiredNetworkType(if (profile.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

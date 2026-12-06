@@ -61,6 +61,8 @@ data class ProfileEditorUiState(
     val encError: Int? = null,
     val testResults: List<WebDavClient.TestStepResult>? = null,
     val testRunning: Boolean = false,
+    val saving: Boolean = false,
+    val deleting: Boolean = false,
     val saved: Boolean = false,
     val deleted: Boolean = false,
 )
@@ -141,6 +143,7 @@ class ProfileEditorViewModel @Inject constructor(
 
     fun save() {
         val s = _state.value
+        if (s.loading || s.saving || s.deleting || s.saved || s.deleted) return
         var nameErr: Int? = null
         var urlErr: Int? = null
         var pathErr: Int? = null
@@ -179,42 +182,47 @@ class ProfileEditorViewModel @Inject constructor(
             return
         }
 
+        _state.update { it.copy(saving = true) }
         viewModelScope.launch {
-            val id = s.profileId ?: newId()
-            val profile = BackupProfile(
-                id = id,
-                name = s.name.trim(),
-                serverUrl = s.serverUrl.trim(),
-                remotePath = path,
-                username = s.username.trim(),
-                enabled = s.enabled,
-                allowHttpLocal = s.allowHttpLocal,
-                encrypt = s.encrypt,
-                frequency = s.frequency,
-                keepCount = s.keepCount.toIntOrNull() ?: 10,
-                keepDays = s.keepDays.toIntOrNull() ?: 90,
-                wifiOnly = s.wifiOnly,
-                verifyAfterUpload = s.verifyAfterUpload,
-                lastSuccessAt = null,
-                lastAttemptAt = null,
-                lastError = null,
-                createdAt = time.now(),
-            ).let { p ->
-                if (s.profileId != null) dao.getProfile(id)?.let { old ->
-                    p.copy(createdAt = old.createdAt, lastSuccessAt = old.lastSuccessAt, lastAttemptAt = old.lastAttemptAt, lastError = old.lastError)
-                } ?: p
-                else p
+            try {
+                val id = s.profileId ?: newId()
+                val profile = BackupProfile(
+                    id = id,
+                    name = s.name.trim(),
+                    serverUrl = s.serverUrl.trim(),
+                    remotePath = path,
+                    username = s.username.trim(),
+                    enabled = s.enabled,
+                    allowHttpLocal = s.allowHttpLocal,
+                    encrypt = s.encrypt,
+                    frequency = s.frequency,
+                    keepCount = s.keepCount.toIntOrNull() ?: 10,
+                    keepDays = s.keepDays.toIntOrNull() ?: 90,
+                    wifiOnly = s.wifiOnly,
+                    verifyAfterUpload = s.verifyAfterUpload,
+                    lastSuccessAt = null,
+                    lastAttemptAt = null,
+                    lastError = null,
+                    createdAt = time.now(),
+                ).let { p ->
+                    if (s.profileId != null) dao.getProfile(id)?.let { old ->
+                        p.copy(createdAt = old.createdAt, lastSuccessAt = old.lastSuccessAt, lastAttemptAt = old.lastAttemptAt, lastError = old.lastError)
+                    } ?: p
+                    else p
+                }
+                dao.upsert(profile)
+                if (s.password.isNotEmpty()) secrets.put(SecretKeys.webDavPassword(id), s.password)
+                if (s.encrypt) {
+                    if (s.encPassword.isNotEmpty()) secrets.put(SecretKeys.backupEncryption(id), s.encPassword)
+                } else {
+                    secrets.remove(SecretKeys.backupEncryption(id))
+                }
+                scheduler.reconcile(context, dao.getProfiles())
+                _state.update { it.copy(saving = false, saved = true) }
+                snackbar.send(SnackbarMessage(UiText.res(R.string.backup_editor_saved)))
+            } finally {
+                _state.update { it.copy(saving = false) }
             }
-            dao.upsert(profile)
-            if (s.password.isNotEmpty()) secrets.put(SecretKeys.webDavPassword(id), s.password)
-            if (s.encrypt) {
-                if (s.encPassword.isNotEmpty()) secrets.put(SecretKeys.backupEncryption(id), s.encPassword)
-            } else {
-                secrets.remove(SecretKeys.backupEncryption(id))
-            }
-            scheduler.reconcile(context, dao.getProfiles())
-            _state.update { it.copy(saved = true) }
-            snackbar.send(SnackbarMessage(UiText.res(R.string.backup_editor_saved)))
         }
     }
 
@@ -255,13 +263,21 @@ class ProfileEditorViewModel @Inject constructor(
     // ------------------------------------------------------------- delete (server files stay)
 
     fun deleteProfile() {
-        val id = _state.value.profileId ?: return
+        val s = _state.value
+        if (s.saving || s.deleting || s.deleted) return
+        val id = s.profileId ?: return
+        _state.update { it.copy(deleting = true) }
         viewModelScope.launch {
-            dao.getProfile(id)?.let { dao.delete(it) }
-            secrets.remove(SecretKeys.webDavPassword(id))
-            secrets.remove(SecretKeys.backupEncryption(id))
-            scheduler.reconcile(context, dao.getProfiles())
-            _state.update { it.copy(deleted = true) }
+            try {
+                dao.getProfile(id)?.let { dao.delete(it) }
+                secrets.remove(SecretKeys.webDavPassword(id))
+                secrets.remove(SecretKeys.backupEncryption(id))
+                scheduler.cancel(context, id)
+                scheduler.reconcile(context, dao.getProfiles())
+                _state.update { it.copy(deleting = false, deleted = true) }
+            } finally {
+                _state.update { it.copy(deleting = false) }
+            }
         }
     }
 }

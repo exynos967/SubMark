@@ -40,6 +40,10 @@ class HostRulesTest {
         assertThat(HostRules.isLocalHostName("::1")).isTrue()
         assertThat(HostRules.isLocalHostName("fe80::1")).isTrue()
         assertThat(HostRules.isLocalHostName("fe80::1%wlan0")).isTrue()
+        assertThat(HostRules.isLocalHostName("fc00::1")).isTrue()
+        assertThat(HostRules.isLocalHostName("fd12:3456:789a::1")).isTrue()
+        assertThat(HostRules.isLocalHostName("[fd00::42]")).isTrue()
+        assertThat(HostRules.isLocalHostName("2001:db8::1")).isFalse()
     }
 
     @Test fun `public hosts are not local`() {

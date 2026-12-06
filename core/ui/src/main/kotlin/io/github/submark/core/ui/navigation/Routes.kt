@@ -52,7 +52,7 @@ import kotlinx.serialization.Serializable
 // ---- feature:share ----
 @Serializable data class ShareSubscriptionRoute(val subscriptionId: String)
 @Serializable data object FinancialReportPosterRoute
-@Serializable data object QrImportRoute
+@Serializable data class QrImportRoute(val v: Int? = null, val d: String? = null)
 
 // ---- feature:notifications ----
 @Serializable data object NotificationSettingsRoute

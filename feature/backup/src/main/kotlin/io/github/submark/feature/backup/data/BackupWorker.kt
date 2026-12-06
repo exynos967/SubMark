@@ -1,12 +1,16 @@
 package io.github.submark.feature.backup.data
 
 import android.content.Context
+import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.submark.core.database.dao.BackupDao
+import io.github.submark.feature.backup.R
+import io.github.submark.feature.backup.ui.common.toUiText
 
 /**
  * Runs one profile's backup. Periodic executions skip the run when the profile is not due
@@ -22,6 +26,16 @@ class BackupWorker @AssistedInject constructor(
     private val notifier: BackupNotifier,
 ) : CoroutineWorker(context, params) {
 
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        notifier.ensureChannel()
+        val notification = NotificationCompat.Builder(applicationContext, BackupNotifier.CHANNEL_ID)
+            .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
+            .setContentTitle(applicationContext.getString(R.string.backup_channel_name))
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification)
+    }
+
     override suspend fun doWork(): Result {
         val profileId = inputData.getString(KEY_PROFILE_ID) ?: return Result.failure()
         val profile = dao.getProfile(profileId) ?: return Result.failure()
@@ -34,13 +48,19 @@ class BackupWorker @AssistedInject constructor(
         return when (outcome) {
             is BackupRunner.Outcome.Success -> Result.success()
             is BackupRunner.Outcome.Failed -> {
-                notifier.notifyFailure(profile, outcome.error.toString())
-                if (runAttemptCount < MAX_RETRIES && isTransient(outcome.error)) Result.retry() else Result.success()
+                val willRetry = runAttemptCount < MAX_RETRIES && isTransient(outcome.error)
+                if (!willRetry) {
+                    notifier.notifyFailure(profile, errorSummary(outcome.error))
+                }
+                if (willRetry) Result.retry() else Result.success()
             }
             BackupRunner.Outcome.Busy -> Result.retry()
             BackupRunner.Outcome.Canceled -> Result.success()
         }
     }
+
+    private fun errorSummary(error: BackupRunner.BackupFailure): String =
+        error.toUiText().asString(applicationContext)
 
     private fun isTransient(error: BackupRunner.BackupFailure): Boolean = when (error) {
         is BackupRunner.BackupFailure.Dav -> when (error.error) {
@@ -56,5 +76,6 @@ class BackupWorker @AssistedInject constructor(
         const val KEY_PROFILE_ID = "profile_id"
         const val KEY_FORCE = "force"
         private const val MAX_RETRIES = 3
+        private const val FOREGROUND_NOTIFICATION_ID = 0x5342_424B
     }
 }

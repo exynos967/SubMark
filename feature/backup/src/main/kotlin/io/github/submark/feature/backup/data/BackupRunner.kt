@@ -122,6 +122,7 @@ class BackupRunner @Inject constructor(
                 block()
             }
 
+            var encryptedFile: File? = null
             return try {
                 val staged: File
                 val sha: String
@@ -157,11 +158,10 @@ class BackupRunner @Inject constructor(
                         val (cipherBytes, params) = BackupCrypto.encrypt(staged.readBytes(), encPassword.toCharArray())
                         val enc = File(stagingDir, "payload-${job.id}.enc.bin")
                         enc.writeBytes(cipherBytes)
+                        encryptedFile = enc
                         payload = enc
                         crypto = params
                         payloadSha = hex(sha256Bytes(cipherBytes))
-                        job = job.copy(stagedPayloadPath = enc.absolutePath)
-                        dao.upsertJob(job)
                     }
                 }
 
@@ -211,6 +211,7 @@ class BackupRunner @Inject constructor(
                 dao.upsertJob(job)
                 updateProfile(profile) { it.copy(lastSuccessAt = time.now(), lastAttemptAt = job.startedAt, lastError = null) }
                 staged.delete()
+                encryptedFile?.delete()
                 Outcome.Success(job)
             } catch (e: BackupException) {
                 fail(profile, job, e.failure)
@@ -222,6 +223,8 @@ class BackupRunner @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 fail(profile, job, BackupFailure.Io(e.message))
+            } finally {
+                encryptedFile?.delete()
             }
         } finally {
             flight.unlock()

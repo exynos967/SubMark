@@ -11,8 +11,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.submark.feature.backup.R
 import io.github.submark.core.model.BackupProfile
+import io.github.submark.core.ui.navigation.AppLaunchIntents
+import io.github.submark.feature.backup.R
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -40,10 +41,11 @@ class BackupNotifier @Inject constructor(@ApplicationContext private val context
         ) return
         ensureChannel()
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
             .setContentTitle(context.getString(R.string.backup_failed_title))
             .setContentText(context.getString(R.string.backup_failed_body, profile.name))
             .setSubText(error)
+            .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(context, profile.id.hashCode()))
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(profile.id.hashCode(), notification)

@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -250,11 +251,19 @@ fun FinancialReportPosterScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
+                            if (busy) return@Button
                             scope.launch {
                                 busy = true
-                                val bitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
-                                val result = posterStorage.saveToGallery(bitmap, "submark_report_${start}_${end}")
-                                busy = false
+                                val result = try {
+                                    val bitmap = graphicsLayer.captureBitmapOrNull()
+                                    if (bitmap != null) {
+                                        posterStorage.saveToGallery(bitmap, "submark_report_${start}_${end}")
+                                    } else {
+                                        PosterSaveResult.Failed
+                                    }
+                                } finally {
+                                    busy = false
+                                }
                                 snackbarHostState.showSnackbar(
                                     when (result) {
                                         is PosterSaveResult.Saved -> savedMessage
@@ -268,11 +277,19 @@ fun FinancialReportPosterScreen(
                     ) { Text(stringResource(R.string.share_save)) }
                     OutlinedButton(
                         onClick = {
+                            if (busy) return@OutlinedButton
                             scope.launch {
                                 busy = true
-                                val bitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
-                                val uri = posterStorage.shareableUri(bitmap, "submark_report_${start}_${end}")
-                                busy = false
+                                val uri = try {
+                                    val bitmap = graphicsLayer.captureBitmapOrNull()
+                                    if (bitmap != null) {
+                                        posterStorage.shareableUri(bitmap, "submark_report_${start}_${end}")
+                                    } else {
+                                        null
+                                    }
+                                } finally {
+                                    busy = false
+                                }
                                 if (uri != null) {
                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                         type = "image/png"
@@ -280,7 +297,7 @@ fun FinancialReportPosterScreen(
                                         putExtra(Intent.EXTRA_TEXT, shareText)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, null))
+                                    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                                 } else {
                                     snackbarHostState.showSnackbar(saveFailedMessage)
                                 }
@@ -293,4 +310,9 @@ fun FinancialReportPosterScreen(
             }
         }
     }
+}
+
+private suspend fun GraphicsLayer.captureBitmapOrNull(): android.graphics.Bitmap? {
+    if (size.width <= 0 || size.height <= 0) return null
+    return runCatching { toImageBitmap().asAndroidBitmap() }.getOrNull()
 }

@@ -293,17 +293,24 @@ object MultiStatusParser {
 
         fun toEntry(collectionUrl: HttpUrl): DavEntry? {
             if (href.isEmpty()) return null
-            // href may be absolute (scheme+host) or root-relative. Percent-decoded path segments
-            // relative to the collection path give the entry's name.
-            val decoded = try {
-                java.net.URLDecoder.decode(href, Charsets.UTF_8.name())
-            } catch (e: Exception) { href }
-            val path = decoded
-                .removePrefix(collectionUrl.scheme + "://" + collectionUrl.host)
-                .let { p -> if (':' in p.take(8)) p.substringAfter('/', "") else p } // strip :port when present
-                .ifEmpty { decoded }
-            val collectionPath = collectionUrl.encodedPath.let { java.net.URLDecoder.decode(it, Charsets.UTF_8.name()) }
-            val rel = path.removePrefix(collectionPath).removePrefix(collectionPath.removeSuffix("/"))
+            // href may be absolute (scheme+host+optional port / IPv6) or root-relative.
+            // Extract the encoded path cleanly before decoding and stripping the collection prefix.
+            val rawPath = href.toHttpUrlOrNull()?.encodedPath
+                ?: runCatching { java.net.URI(href).rawPath }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: href
+            val path = try {
+                java.net.URLDecoder.decode(rawPath, Charsets.UTF_8.name())
+            } catch (e: Exception) { rawPath }
+            val collectionPath = try {
+                java.net.URLDecoder.decode(collectionUrl.encodedPath, Charsets.UTF_8.name())
+            } catch (e: Exception) { collectionUrl.encodedPath }
+            val normalizedCollection = collectionPath.trimEnd('/')
+            val rel = when {
+                path == collectionPath || path == normalizedCollection -> ""
+                normalizedCollection.isEmpty() -> path.removePrefix("/")
+                path.startsWith("$normalizedCollection/") -> path.removePrefix("$normalizedCollection/")
+                else -> path
+            }
             val name = rel.trim('/')
             return DavEntry(name = name, size = size, isCollection = isCollection)
         }

@@ -58,6 +58,43 @@ class MultiStatusParserTest {
     }
 
     @Test
+    fun `absolute hrefs with custom port and ipv6 are handled`() {
+        val portRoot = "http://192.168.1.2:5005/SubMark/".toHttpUrl()
+        val portXml = """
+            <?xml version="1.0"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response>
+                <D:href>http://192.168.1.2:5005/SubMark/</D:href>
+                <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>http://192.168.1.2:5005/SubMark/submark-2026.bin</D:href>
+                <D:propstat><D:prop><D:getcontentlength>42</D:getcontentlength></D:prop></D:propstat>
+              </D:response>
+            </D:multistatus>
+        """.trimIndent()
+        val portEntries = MultiStatusParser.parse(portXml.byteInputStream(), portRoot, android.util.Xml.newPullParser())
+        assertThat(portEntries.map { it.name }).containsExactly("", "submark-2026.bin")
+
+        val ipv6Root = "http://[::1]:8080/SubMark/".toHttpUrl()
+        val ipv6Xml = """
+            <?xml version="1.0"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response>
+                <D:href>http://[::1]:8080/SubMark/</D:href>
+                <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>http://[::1]:8080/SubMark/submark-v6.json</D:href>
+                <D:propstat><D:prop><D:getcontentlength>99</D:getcontentlength></D:prop></D:propstat>
+              </D:response>
+            </D:multistatus>
+        """.trimIndent()
+        val ipv6Entries = MultiStatusParser.parse(ipv6Xml.byteInputStream(), ipv6Root, android.util.Xml.newPullParser())
+        assertThat(ipv6Entries.map { it.name }).containsExactly("", "submark-v6.json")
+    }
+
+    @Test
     fun `malformed xml throws`() {
         try {
             parse("not xml at all <<<")

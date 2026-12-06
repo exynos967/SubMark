@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -109,7 +110,7 @@ fun ShareSubscriptionScreen(
             else -> {
                 val sub = uiState.subscription
                 val qrBitmap = remember(uiState.qrContent) {
-                    uiState.qrContent?.let { QrBitmap.encode(it, sizePx = 512) }
+                    uiState.qrContent?.let { runCatching { QrBitmap.encode(it, sizePx = 512) }.getOrNull() }
                 }
 
                 LazyColumn(
@@ -202,11 +203,19 @@ fun ShareSubscriptionScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
+                                    if (busy) return@Button
                                     scope.launch {
                                         busy = true
-                                        val bitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
-                                        val result = posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}")
-                                        busy = false
+                                        val result = try {
+                                            val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            if (bitmap != null) {
+                                                posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}")
+                                            } else {
+                                                PosterSaveResult.Failed
+                                            }
+                                        } finally {
+                                            busy = false
+                                        }
                                         snackbarHostState.showSnackbar(
                                             when (result) {
                                                 is PosterSaveResult.Saved -> savedMessage
@@ -220,18 +229,26 @@ fun ShareSubscriptionScreen(
                             ) { Text(stringResource(R.string.share_save)) }
                             OutlinedButton(
                                 onClick = {
+                                    if (busy) return@OutlinedButton
                                     scope.launch {
                                         busy = true
-                                        val bitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
-                                        val uri = posterStorage.shareableUri(bitmap, "submark_share_${sub.id}")
-                                        busy = false
+                                        val uri = try {
+                                            val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            if (bitmap != null) {
+                                                posterStorage.shareableUri(bitmap, "submark_share_${sub.id}")
+                                            } else {
+                                                null
+                                            }
+                                        } finally {
+                                            busy = false
+                                        }
                                         if (uri != null) {
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "image/png"
                                                 putExtra(Intent.EXTRA_STREAM, uri)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
-                                            context.startActivity(Intent.createChooser(intent, null))
+                                            runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                                         } else {
                                             snackbarHostState.showSnackbar(saveFailedMessage)
                                         }
@@ -266,4 +283,9 @@ fun ShareSubscriptionScreen(
             },
         )
     }
+}
+
+private suspend fun GraphicsLayer.captureBitmapOrNull(): android.graphics.Bitmap? {
+    if (size.width <= 0 || size.height <= 0) return null
+    return runCatching { toImageBitmap().asAndroidBitmap() }.getOrNull()
 }

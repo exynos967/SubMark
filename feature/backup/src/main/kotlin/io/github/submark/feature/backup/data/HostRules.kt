@@ -58,6 +58,8 @@ object HostRules {
         val headCount = if (head.isEmpty()) 0 else head.split(':').size
         // fe80::/10 → top 10 bits are 1111111010 → first hextet in fe80..febf.
         if (first in 0xfe80..0xfebf) return true
+        // fc00::/7 → Unique Local Addresses (ULA) → first hextet in fc00..fdff.
+        if (first in 0xfc00..0xfdff) return true
         // ::1 with the leading "::" requires every other hextet to be zero and the last to be 1.
         if (parts.size == 2) {
             val tail = parts[1]

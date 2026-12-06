@@ -3,8 +3,10 @@ package io.github.submark.feature.integrations.share
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import io.github.submark.core.model.newId
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -13,15 +15,26 @@ import java.io.File
 
 /**
  * UI-less share target for screenshots. Copies the shared image into `cacheDir/shared/`, then
- * hands off to MainActivity via the `submark://ai-recognize` deep link and finishes.
+ * hands off to MainActivity via [AppLaunchIntents.mainActivityIntent] and finishes.
  */
 class ShareImageActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            finish()
+            return
+        }
         val uri: Uri? = if (intent?.action == Intent.ACTION_SEND) {
-            @Suppress("DEPRECATION")
-            (intent.getParcelableExtra(Intent.EXTRA_STREAM) ?: intent.data)
+            val streamUri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            streamUri
+                ?: intent.data
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         } else null
         if (uri == null) {
             finish()
@@ -29,32 +42,27 @@ class ShareImageActivity : Activity() {
         }
         val appContext = applicationContext
         CoroutineScope(Dispatchers.Main).launch {
-            val path = copyToCache(appContext, uri)
-            if (path != null) {
-                val deepLink = Uri.Builder()
-                    .scheme("submark")
-                    .authority("ai-recognize")
-                    .appendQueryParameter("imagePath", path)
-                    .build()
-                val view = Intent(Intent.ACTION_VIEW, deepLink).apply {
-                    setPackage(packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                }
-                runCatching { startActivity(view) }
+            val target = copyToCache(appContext, uri)
+            if (target != null) {
+                val launch = AppLaunchIntents.mainActivityIntent(
+                    this@ShareImageActivity,
+                    aiImagePath = target.absolutePath,
+                )
+                runCatching { startActivity(launch) }
             }
             finish()
         }
     }
 
-    private suspend fun copyToCache(context: android.content.Context, uri: Uri): String? =
+    private suspend fun copyToCache(context: android.content.Context, uri: Uri): File? =
         withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+            val file = File(dir, "${newId()}.jpg")
             runCatching {
-                val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-                val file = File(dir, "${newId()}.jpg")
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     file.outputStream().use { input.copyTo(it) }
                 } ?: return@runCatching null
-                file.absolutePath
-            }.getOrNull()
+                file
+            }.onFailure { file.delete() }.getOrNull()
         }
 }

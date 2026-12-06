@@ -116,4 +116,29 @@ class ExportServiceTest {
         assertThat(scheduled).isNotEmpty()
         assertThat(scheduled.all { it.cycleAnchorDate == it.nextPaymentDate }).isTrue()
     }
+
+    @Test fun mergeAndReplace_handleSameTagNameWithDifferentId() = runTest {
+        populate()
+        val exported = h.export.export()
+        val originalTag = exported.tags.single { it.name == "Streaming" }
+        val newTagId = io.github.submark.core.model.newId()
+        val newSubId = io.github.submark.core.model.newId()
+        val clonedSub = exported.subscriptions.first().copy(id = newSubId, name = "Cloned")
+        val conflictingBundle = exported.copy(
+            tags = listOf(originalTag.copy(id = newTagId)),
+            subscriptions = listOf(clonedSub),
+            subscriptionTags = listOf(io.github.submark.core.model.SubscriptionTag(newSubId, newTagId)),
+            tagFolderTags = emptyList(),
+            paymentRecords = emptyList(),
+            walletTransactions = emptyList(),
+            sharedConfigs = emptyList(),
+            sharedMembers = emptyList(),
+        )
+
+        h.export.import(conflictingBundle, RestoreMode.MERGE).orFail()
+        assertThat(h.db.tagDao().getTagIds(newSubId)).containsExactly(originalTag.id)
+
+        h.export.import(conflictingBundle, RestoreMode.REPLACE_MATCHING).orFail()
+        assertThat(h.db.tagDao().getTagIds(newSubId)).containsExactly(originalTag.id)
+    }
 }

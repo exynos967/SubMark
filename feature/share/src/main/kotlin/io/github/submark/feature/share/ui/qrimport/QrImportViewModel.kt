@@ -6,11 +6,14 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.submark.core.model.SubscriptionPrefill
+import io.github.submark.core.ui.navigation.QrImportRoute
 import io.github.submark.feature.share.data.QrBitmap
 import io.github.submark.feature.share.data.QrPayloadCodec
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +40,7 @@ data class QrImportUiState(
 
 @HiltViewModel
 class QrImportViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -44,6 +48,13 @@ class QrImportViewModel @Inject constructor(
     val uiState: StateFlow<QrImportUiState> = _uiState
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        val route = runCatching { savedStateHandle.toRoute<QrImportRoute>() }.getOrNull()
+        if (route?.v != null && !route.d.isNullOrBlank()) {
+            onTextPasted("${QrPayloadCodec.SCHEME_PREFIX}?v=${route.v}&d=${route.d}")
+        }
+    }
 
     /** Photo-picker result; decodes off the main thread. */
     fun onImagePicked(uri: Uri?) {

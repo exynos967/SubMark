@@ -64,7 +64,7 @@ fun DataManagementRoute(
             onExport = { exportLauncher.launch("submark-backup") },
             onImport = { importLauncher.launch(arrayOf("application/json", "application/zip", "application/octet-stream", "text/*")) },
             onOpenWebDav = { onNavigate(WebDavProfilesRoute) },
-            onOpenQrImport = { onNavigate(QrImportRoute) },
+            onOpenQrImport = { onNavigate(QrImportRoute()) },
             onArchiveMode = viewModel::setArchiveMode,
             onCustomCycleYmd = viewModel::setShowCustomCycleYmd,
             onEndDateFixed = viewModel::setShowEndDateFixed,
