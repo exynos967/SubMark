@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import io.github.submark.core.ui.navigation.DEEP_LINK_SCHEME
 import io.github.submark.ui.LaunchRequest
 import io.github.submark.ui.SubMarkApp
@@ -23,7 +24,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) launchRequest = intent.toLaunchRequest()
+        if (savedInstanceState == null) launchRequest = intent.toLaunchRequest(includeDeepLink = false)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             SubMarkApp(
@@ -38,17 +39,26 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.toLaunchRequest()?.let { launchRequest = it }
+        intent.toLaunchRequest(includeDeepLink = true)?.let { launchRequest = it }
     }
 
-    private fun Intent.toLaunchRequest(): LaunchRequest? {
-        getStringExtra(EXTRA_SUBSCRIPTION_ID)?.let { return LaunchRequest.OpenSubscription(it) }
-        if (action == Intent.ACTION_VIEW && data?.scheme == DEEP_LINK_SCHEME) return LaunchRequest.DeepLink(this)
+    private fun Intent.toLaunchRequest(includeDeepLink: Boolean): LaunchRequest? {
+        getStringExtra(AppLaunchIntents.EXTRA_SUBSCRIPTION_ID)?.takeIf { it.isNotBlank() }?.let {
+            removeExtra(AppLaunchIntents.EXTRA_SUBSCRIPTION_ID)
+            return LaunchRequest.OpenSubscription(it)
+        }
+        getStringExtra(AppLaunchIntents.EXTRA_AI_IMAGE_PATH)?.takeIf { it.isNotBlank() }?.let {
+            removeExtra(AppLaunchIntents.EXTRA_AI_IMAGE_PATH)
+            return LaunchRequest.OpenAiRecognition(it)
+        }
+        if (includeDeepLink && action == Intent.ACTION_VIEW && data?.scheme == DEEP_LINK_SCHEME) {
+            return LaunchRequest.DeepLink(this)
+        }
         return null
     }
 
     companion object {
         /** Set by notifications and widgets to open a subscription's detail page. */
-        const val EXTRA_SUBSCRIPTION_ID = "submark.subscriptionId"
+        const val EXTRA_SUBSCRIPTION_ID = AppLaunchIntents.EXTRA_SUBSCRIPTION_ID
     }
 }

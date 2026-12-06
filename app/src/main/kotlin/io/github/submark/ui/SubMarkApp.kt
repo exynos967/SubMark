@@ -1,15 +1,23 @@
 package io.github.submark.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import io.github.submark.MainUiState
@@ -18,6 +26,7 @@ import io.github.submark.StartupAlerts
 import io.github.submark.core.ui.component.LoadingState
 import io.github.submark.core.ui.component.LocalMoneyDisplayOptions
 import io.github.submark.core.ui.component.MoneyDisplayOptions
+import io.github.submark.core.ui.navigation.AiRecognitionRoute
 import io.github.submark.core.ui.navigation.SubscriptionDetailRoute
 import io.github.submark.core.ui.theme.SubMarkTheme
 import io.github.submark.feature.settings.ui.onboarding.OnboardingScreenRoute
@@ -27,6 +36,7 @@ import io.github.submark.feature.settings.theme.toThemeConfig
 /** Pending navigation requested by an incoming intent (notification, widget, deep link). */
 sealed interface LaunchRequest {
     data class OpenSubscription(val id: String) : LaunchRequest
+    data class OpenAiRecognition(val imagePath: String) : LaunchRequest
     data class DeepLink(val intent: android.content.Intent) : LaunchRequest
 }
 
@@ -47,15 +57,33 @@ fun SubMarkApp(
         CompositionLocalProvider(LocalMoneyDisplayOptions provides MoneyDisplayOptions(hideDecimals = settings.money.hideDecimalPlaces)) {
             when {
                 !state.ready -> LoadingState()
-                state.locked -> AppLockScreen(onUnlocked = onUnlocked)
                 !settings.onboardingCompleted -> OnboardingScreenRoute(onFinished = {})
                 else -> {
-                    val navController = rememberNavController()
-                    // Start tab is fixed for the lifetime of the NavHost; changing it applies on next launch.
-                    val startTab = rememberSaveable { settings.startTab() }
-                    SubMarkNavHost(navController, settings, startTab)
-                    LaunchRequestHandler(navController, launchRequest, onLaunchRequestHandled)
-                    state.alerts?.let { StartupAlertDialog(it, navController, onDismissAlerts) }
+                    var unlockedOnce by rememberSaveable { mutableStateOf(!state.locked) }
+                    LaunchedEffect(state.locked) { if (!state.locked) unlockedOnce = true }
+                    val showContent = unlockedOnce || !state.locked
+                    Box(Modifier.fillMaxSize()) {
+                        if (showContent) {
+                            val navController = rememberNavController()
+                            // Start tab is fixed for the lifetime of the NavHost; changing it applies on next launch.
+                            val startTab = rememberSaveable { settings.startTab() }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = if (state.locked) 0f else 1f }
+                                    .then(if (state.locked) Modifier.clearAndSetSemantics { } else Modifier),
+                            ) {
+                                SubMarkNavHost(navController, settings, startTab)
+                            }
+                            if (!state.locked) {
+                                LaunchRequestHandler(navController, launchRequest, onLaunchRequestHandled)
+                                state.alerts?.let { StartupAlertDialog(it, navController, onDismissAlerts) }
+                            }
+                        }
+                        if (state.locked) {
+                            AppLockScreen(onUnlocked = onUnlocked)
+                        }
+                    }
                 }
             }
         }
@@ -67,6 +95,7 @@ private fun LaunchRequestHandler(navController: NavHostController, request: Laun
     LaunchedEffect(request) {
         when (request) {
             is LaunchRequest.OpenSubscription -> navController.navigate(SubscriptionDetailRoute(request.id))
+            is LaunchRequest.OpenAiRecognition -> navController.navigate(AiRecognitionRoute(request.imagePath))
             is LaunchRequest.DeepLink -> navController.handleDeepLink(request.intent)
             null -> return@LaunchedEffect
         }

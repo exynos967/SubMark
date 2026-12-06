@@ -58,7 +58,13 @@ fun AppLockScreen(onUnlocked: () -> Unit) {
     val context = LocalContext.current
     val currentOnUnlocked by rememberUpdatedState(onUnlocked)
 
-    LaunchedEffect(state.unlocked) { if (state.unlocked) currentOnUnlocked() }
+    LaunchedEffect(Unit) { viewModel.refreshLockout() }
+    LaunchedEffect(state.unlocked) {
+        if (state.unlocked) {
+            viewModel.consumeUnlock()
+            currentOnUnlocked()
+        }
+    }
     BackHandler { context.findActivity()?.moveTaskToBack(true) }
 
     val title = stringResource(R.string.settings_lock_biometric_title)

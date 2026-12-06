@@ -47,7 +47,23 @@ class AppLockViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLockUiState())
 
     init {
-        viewModelScope.launch { controller.lockedUntil()?.let(::startCountdown) }
+        refreshLockout()
+    }
+
+    fun consumeUnlock() {
+        local.update { it.copy(entered = "", unlocked = false, verifying = false, attemptsLeft = null) }
+    }
+
+    fun refreshLockout() {
+        viewModelScope.launch {
+            val until = controller.lockedUntil()
+            if (until != null) {
+                startCountdown(until)
+            } else {
+                countdown?.cancel()
+                local.update { it.copy(lockoutSeconds = 0) }
+            }
+        }
     }
 
     fun onDigit(digit: Char) {

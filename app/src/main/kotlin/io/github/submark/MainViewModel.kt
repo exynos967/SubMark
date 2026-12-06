@@ -83,6 +83,11 @@ class MainViewModel @Inject constructor(
     init {
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
         viewModelScope.launch {
+            lockController.isLockEnabled.collect { enabled ->
+                if (!enabled) locked.value = false
+            }
+        }
+        viewModelScope.launch {
             appStartup.dueSummary.collect { summary -> if (summary != null) alerts.value = summary.toAlerts() }
         }
     }

@@ -102,6 +102,7 @@ fun SubMarkNavHost(navController: NavHostController, settings: AppSettings, star
     val destination = backStack?.destination
     val tabs = settings.visibleTabs()
     val currentTab = tabs.firstOrNull { tab -> destination?.hierarchy?.any { it.hasRoute(tab.routeClass) } == true }
+    val isTopTabDestination = TopTab.entries.any { tab -> destination?.hierarchy?.any { it.hasRoute(tab.routeClass) } == true }
     var lastTab by remember { mutableStateOf(startTab) }
     LaunchedEffect(currentTab) { currentTab?.let { lastTab = it } }
 
@@ -140,7 +141,7 @@ fun SubMarkNavHost(navController: NavHostController, settings: AppSettings, star
             }
         }
         AnimatedVisibility(
-            visible = currentTab != null,
+            visible = isTopTabDestination,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = if (animate) motion.barEnter() else EnterTransition.None,
             exit = if (animate) motion.barExit() else ExitTransition.None,
