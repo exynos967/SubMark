@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.ui.component.SettingsGroup
 import io.github.submark.core.ui.component.SettingsNavRow
@@ -65,6 +66,10 @@ import io.github.submark.feature.settings.ui.common.labelRes
 internal fun SettingsRootScreenRoute(onNavigate: (Any) -> Unit, viewModel: SettingsRootViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshSystemStatus()
+        onPauseOrDispose { }
+    }
     SettingsRootScreen(
         state = state,
         onNavigate = onNavigate,

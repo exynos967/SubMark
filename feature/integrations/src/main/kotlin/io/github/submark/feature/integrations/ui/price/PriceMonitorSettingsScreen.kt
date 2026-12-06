@@ -1,5 +1,9 @@
 package io.github.submark.feature.integrations.ui.price
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -16,13 +20,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.ui.component.ConfirmDialog
 import io.github.submark.core.ui.component.SettingsGroup
@@ -43,16 +52,49 @@ fun PriceMonitorSettingsRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHost = remember { SnackbarHostState() }
     SnackbarEffect(viewModel.messages, snackbarHost)
+
+    var pendingTestNotification by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        viewModel.refreshNotificationState()
+        if (pendingTestNotification) {
+            pendingTestNotification = false
+            viewModel.sendTestNotification()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshNotificationState()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     PriceMonitorSettingsScreen(
         state = state,
         snackbarHost = snackbarHost,
         onBack = onBack,
-        onEnabled = viewModel::setEnabled,
+        onEnabled = { enabled ->
+            viewModel.setEnabled(enabled)
+            if (enabled && Build.VERSION.SDK_INT >= 33 && !state.notificationsAllowed) {
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        },
         onInterval = viewModel::setInterval,
         onThreshold = viewModel::setThreshold,
         onStoreRegion = viewModel::setStoreRegion,
         onRunNow = viewModel::runNow,
-        onTestNotification = viewModel::sendTestNotification,
+        onTestNotification = {
+            if (Build.VERSION.SDK_INT >= 33 && !state.notificationsAllowed) {
+                pendingTestNotification = true
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.sendTestNotification()
+            }
+        },
         onAskClear = viewModel::askClear,
         onClearHistory = viewModel::clearHistory,
     )

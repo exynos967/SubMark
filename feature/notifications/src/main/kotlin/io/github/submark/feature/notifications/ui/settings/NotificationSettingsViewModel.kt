@@ -36,7 +36,7 @@ data class NotificationSettingsUiState(
     val loading: Boolean = true,
     val settings: NotificationSettings = NotificationSettings(),
     val permissionGranted: Boolean = false,
-    val exactAlarmsGranted: Boolean = true,
+    val exactAlarmsGranted: Boolean = false,
     val calendarPermissionGranted: Boolean = false,
     val customRows: List<CustomReminderRow> = emptyList(),
     val permissionEvent: Int = 0,
@@ -58,9 +58,14 @@ class NotificationSettingsViewModel @Inject constructor(
     private val time: TimeProvider,
 ) : ViewModel() {
 
-    private val permissions = MutableStateFlow(Triple(false, true, false))
+    private val permissions = MutableStateFlow(Triple(false, false, false))
+    private var lastPermState: Pair<Boolean, Boolean>? = null
     private val _events = Channel<NotificationSettingsEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
+
+    init {
+        refreshPermissions()
+    }
 
     val state: StateFlow<NotificationSettingsUiState> = combine(
         settingsRepository.settings,
@@ -98,11 +103,16 @@ class NotificationSettingsViewModel @Inject constructor(
     /** Called from the screen whenever it resumes: re-check runtime state. */
     fun refreshPermissions() {
         viewModelScope.launch {
-            permissions.value = Triple(
-                rebuild.hasPermission(),
-                rebuild.canScheduleExact(),
-                calendarSync.hasPermission(),
-            )
+            val hasPerm = rebuild.hasPermission()
+            val canExact = rebuild.canScheduleExact()
+            val hasCalendar = calendarSync.hasPermission()
+            permissions.value = Triple(hasPerm, canExact, hasCalendar)
+            val currentPermState = hasPerm to canExact
+            val previous = lastPermState
+            lastPermState = currentPermState
+            if (previous != null && previous != currentPermState) {
+                rebuild.rebuildAll()
+            }
         }
     }
 
@@ -141,7 +151,7 @@ class NotificationSettingsViewModel @Inject constructor(
             settingsRepository.update { app ->
                 app.copy(notifications = app.notifications.copy(calendarSyncEnabled = enabled))
             }
-            if (enabled) calendarSync.syncAll()
+            calendarSync.syncAll()
             refreshPermissions()
             rebuild.rebuildAll()
             _events.trySend(NotificationSettingsEvent.Saved)

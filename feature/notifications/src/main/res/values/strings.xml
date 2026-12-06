@@ -113,6 +113,7 @@
     <string name="notifications_section_preview">Next reminders</string>
     <string name="notifications_preview_empty">No upcoming reminder in the next 60 days</string>
     <string name="notifications_calendar_sync_sub">Also add to system calendar</string>
+    <string name="notifications_disabled_banner">Notifications are currently turned off or permission is not granted. Reminders will not fire until notifications are enabled.</string>
 
     <!-- Diagnostics screen -->
     <string name="notifications_diagnostics_title">Notification diagnostics</string>

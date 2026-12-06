@@ -15,8 +15,11 @@ import io.github.submark.core.domain.BillingCalculator
 import io.github.submark.core.model.CycleUnit
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
+import io.github.submark.core.model.SubscriptionStatus
 import io.github.submark.core.ui.format.MoneyFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,41 +45,40 @@ class CalendarSyncManager @Inject constructor(
     suspend fun isGloballyEnabled(): Boolean = settings.settings.first().notifications.calendarSyncEnabled
 
     /** Syncs every subscription that opts in; resets events of subscriptions whose toggle is off. */
-    suspend fun syncAll() {
+    suspend fun syncAll() = withContext(Dispatchers.IO) {
         val globallyOn = isGloballyEnabled()
-        for (sub in repository.getAll()) {
+        val all = repository.getAll()
+        for (sub in all) {
             syncOne(sub, globallyOn)
         }
+        removeOrphans(repository.getAll())
     }
 
     /** Syncs (or cleans up) the subscriptions with [ids]. [ids] null = everything. */
-    suspend fun sync(ids: Set<String>?) {
+    suspend fun sync(ids: Set<String>?) = withContext(Dispatchers.IO) {
         val globallyOn = isGloballyEnabled()
         val subs = if (ids == null) repository.getAll() else ids.mapNotNull { repository.get(it) }
-        if (ids != null) {
-            // Deleted subscriptions leave no row; remove their events via the stored ids is
-            // impossible without a side table, so orphan events are swept whenever ids == null.
-            subs.forEach { syncOne(it, globallyOn) }
-        } else {
-            subs.forEach { syncOne(it, globallyOn) }
-            removeOrphans(subs)
+        subs.forEach { syncOne(it, globallyOn) }
+        if (ids == null || subs.size < ids.size) {
+            removeOrphans(repository.getAll())
         }
     }
 
     /** Toggles sync for one subscription, applying/removing its event immediately. */
-    suspend fun setEnabledFor(subscriptionId: String, enabled: Boolean): CalendarSyncResult {
-        val sub = repository.get(subscriptionId) ?: return CalendarSyncResult.FAILED
+    suspend fun setEnabledFor(subscriptionId: String, enabled: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
+        val sub = repository.get(subscriptionId) ?: return@withContext CalendarSyncResult.FAILED
         subscriptionDao.upsert(sub.copy(calendarSyncEnabled = enabled, calendarEventId = null, updatedAt = sub.updatedAt))
         sub.calendarEventId?.let(::removeEvent)
-        return if (enabled) {
+        if (enabled) {
             syncOne(sub.copy(calendarSyncEnabled = true, calendarEventId = null), isGloballyEnabled())
         } else {
             CalendarSyncResult.REMOVED
         }
     }
 
-    suspend fun syncOne(sub: Subscription, globallyOn: Boolean): CalendarSyncResult {
+    suspend fun syncOne(sub: Subscription, globallyOn: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
         val wanted = globallyOn && sub.calendarSyncEnabled && sub.id.isNotEmpty() &&
+            sub.status == SubscriptionStatus.ACTIVE &&
             sub.kind != SubscriptionKind.WISHLIST && sub.kind != SubscriptionKind.LIFETIME &&
             (sub.nextPaymentDate != null)
         val existing = sub.calendarEventId
@@ -85,36 +87,43 @@ class CalendarSyncManager @Inject constructor(
                 removeEvent(existing)
                 persistEventId(sub, null)
             }
-            return if (!globallyOn || !sub.calendarSyncEnabled) CalendarSyncResult.DISABLED else CalendarSyncResult.REMOVED
+            return@withContext if (!globallyOn || !sub.calendarSyncEnabled) CalendarSyncResult.DISABLED else CalendarSyncResult.REMOVED
         }
-        if (!hasPermission()) return CalendarSyncResult.NO_PERMISSION
-        return runCatching {
+        if (!hasPermission()) return@withContext CalendarSyncResult.NO_PERMISSION
+        runCatching {
             val calendarId = ensureCalendar()
-            val dtStart = (sub.nextPaymentDate ?: sub.startDate).atStartOfDay()
-            val dtEnd = dtStart.plusDays(1)
+            val dayStart = (sub.nextPaymentDate ?: sub.startDate).toEpochDay() * 86_400_000L
             val values = ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, calendarId)
                 put(CalendarContract.Events.TITLE, sub.name)
                 put(CalendarContract.Events.DESCRIPTION, MoneyFormatter.format(sub.price, sub.currencyCode))
-                put(CalendarContract.Events.DTSTART, java.util.TimeZone.getDefault().let { dtStart.atZone(it.toZoneId()).toInstant().toEpochMilli() })
-                put(CalendarContract.Events.DTEND, java.util.TimeZone.getDefault().let { dtEnd.atZone(it.toZoneId()).toInstant().toEpochMilli() })
+                put(CalendarContract.Events.DTSTART, dayStart)
+                put(CalendarContract.Events.DTEND, dayStart + 86_400_000L)
                 put(CalendarContract.Events.ALL_DAY, 1)
-                put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
                 val rrule = rruleOf(sub)
                 if (rrule != null) {
-                    put(CalendarContract.Events.RRULE, rrule)
-                    // All-day recurring events must use UTC floating times of whole days.
-                    put(CalendarContract.Events.DTSTART, dtStart.toLocalDate().toEpochDay() * 86_400_000L)
-                    put(CalendarContract.Events.DTEND, dtStart.toLocalDate().toEpochDay() * 86_400_000L + 86_400_000L)
-                    put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
-                    sub.endDate?.let {
-                        put(CalendarContract.Events.RRULE, rrule + ";UNTIL=" + it.toString().replace("-", "") + "T235959Z")
-                    }
+                    val fullRrule = sub.endDate?.let {
+                        rrule + ";UNTIL=" + it.toString().replace("-", "") + "T235959Z"
+                    } ?: rrule
+                    put(CalendarContract.Events.RRULE, fullRrule)
+                } else {
+                    putNull(CalendarContract.Events.RRULE)
                 }
             }
             val eventId = if (existing != null) {
-                context.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existing), values, null, null)
-                existing
+                val updated = context.contentResolver.update(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existing),
+                    values,
+                    null,
+                    null,
+                )
+                if (updated > 0) {
+                    existing
+                } else {
+                    val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                    uri?.lastPathSegment?.toLongOrNull()
+                }
             } else {
                 val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
                 uri?.lastPathSegment?.toLongOrNull()
@@ -149,27 +158,27 @@ class CalendarSyncManager @Inject constructor(
     }
 
     /** Removes SubMark-calendar events that belong to no subscription any more (deletes). */
-    private suspend fun removeOrphans(current: List<Subscription>) {
+    private fun removeOrphans(current: List<Subscription>) {
         if (!hasPermission()) return
         val keep = current.mapNotNull { it.calendarEventId }.toSet()
-        val calendarId = ensureCalendar()
-        context.contentResolver.query(
-            CalendarContract.Events.CONTENT_URI,
-            arrayOf(CalendarContract.Events._ID),
-            "${CalendarContract.Events.CALENDAR_ID} = ?",
-            arrayOf(calendarId.toString()),
-            null,
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(0)
-                if (id !in keep) removeEvent(id)
+        val calendarId = findCalendarId() ?: return
+        runCatching {
+            context.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                arrayOf(CalendarContract.Events._ID),
+                "${CalendarContract.Events.CALENDAR_ID} = ?",
+                arrayOf(calendarId.toString()),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    if (id !in keep) removeEvent(id)
+                }
             }
         }
     }
 
-    /** Id of the app-owned local calendar, creating it when missing. */
-    @Suppress("SameParameterValue")
-    private fun ensureCalendar(): Long {
+    private fun findCalendarId(): Long? {
         context.contentResolver.query(
             CalendarContract.Calendars.CONTENT_URI,
             arrayOf(CalendarContract.Calendars._ID),
@@ -179,6 +188,13 @@ class CalendarSyncManager @Inject constructor(
         )?.use { cursor ->
             if (cursor.moveToFirst()) return cursor.getLong(0)
         }
+        return null
+    }
+
+    /** Id of the app-owned local calendar, creating it when missing. */
+    @Suppress("SameParameterValue")
+    private fun ensureCalendar(): Long {
+        findCalendarId()?.let { return it }
         val values = ContentValues().apply {
             put(CalendarContract.Calendars.ACCOUNT_NAME, ACCOUNT_NAME)
             put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)

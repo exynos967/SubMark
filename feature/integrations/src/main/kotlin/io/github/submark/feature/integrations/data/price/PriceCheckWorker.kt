@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
@@ -25,6 +26,7 @@ import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.model.PriceCheckResult
 import io.github.submark.core.model.PriceMonitor
 import io.github.submark.core.model.PriceRecord
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import io.github.submark.feature.integrations.R
 import io.github.submark.feature.integrations.data.itunes.ItunesService
 import kotlinx.coroutines.flow.first
@@ -82,7 +84,16 @@ class PriceCheckWorker @AssistedInject constructor(
                     )
                     val drop = previous?.let { PriceCheck.dropPercent(it.price, price.price) }
                     if (drop != null && drop >= thresholdPercent && previous.price != price.price) {
-                        notifyDrop(context, name, price.region, drop, price.price, price.currency, previous.price)
+                        notifyDrop(
+                            context = applicationContext,
+                            appName = name,
+                            region = price.region,
+                            dropPercent = drop,
+                            price = price.price,
+                            currency = price.currency,
+                            was = previous.price,
+                            subscriptionId = monitor.subscriptionId,
+                        )
                     }
                 },
                 onFailure = { failed++ },
@@ -129,9 +140,11 @@ class PriceCheckWorker @AssistedInject constructor(
             }
         }
 
-        fun hasNotificationPermission(context: Context): Boolean =
-            Build.VERSION.SDK_INT < 33 ||
+        fun hasNotificationPermission(context: Context): Boolean {
+            val runtimeGranted = Build.VERSION.SDK_INT < 33 ||
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
 
         internal fun notifyDrop(
             context: Context,
@@ -141,6 +154,7 @@ class PriceCheckWorker @AssistedInject constructor(
             price: BigDecimal,
             currency: String,
             was: BigDecimal,
+            subscriptionId: String? = null,
         ) {
             if (!hasNotificationPermission(context)) return
             ensureChannel(context)
@@ -152,11 +166,19 @@ class PriceCheckWorker @AssistedInject constructor(
                 "$currency $price",
                 "$currency $was",
             )
+            val requestCode = subscriptionId?.hashCode() ?: (appName.hashCode() + region.hashCode())
             val notification = NotificationCompat.Builder(context, PRICE_DROP_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
                 .setContentTitle(context.getString(R.string.integrations_price_drop_title))
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(
+                    AppLaunchIntents.mainActivityPendingIntent(
+                        context = context,
+                        requestCode = requestCode,
+                        subscriptionId = subscriptionId,
+                    ),
+                )
                 .setAutoCancel(true)
                 .build()
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

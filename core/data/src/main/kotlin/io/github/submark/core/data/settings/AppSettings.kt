@@ -203,7 +203,7 @@ data class MoneySettings(
 
 @Serializable
 data class NotificationSettings(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     /** 0 = payment day only; null = no advance reminder. */
     val advanceDays: Int? = 3,
     val firstTime: Time = LocalTime.of(9, 0),

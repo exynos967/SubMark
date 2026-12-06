@@ -14,8 +14,12 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.submark.core.data.service.ProcessDueSummary
 import io.github.submark.core.data.service.SubscriptionService
+import io.github.submark.core.data.settings.SettingsRepository
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import io.github.submark.feature.notifications.R
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
+import io.github.submark.core.ui.R as UiR
 
 /**
  * Daily refresh: rebuild the reminder schedule, run SubscriptionService.processDue(), and post
@@ -27,6 +31,7 @@ class NotificationRefreshWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val rebuildService: ReminderRebuildService,
     private val subscriptionService: SubscriptionService,
+    private val settingsRepository: SettingsRepository,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -38,7 +43,8 @@ class NotificationRefreshWorker @AssistedInject constructor(
         return Result.success()
     }
 
-    private fun postAlerts(summary: ProcessDueSummary) {
+    private suspend fun postAlerts(summary: ProcessDueSummary) {
+        if (!settingsRepository.settings.first().notifications.enabled) return
         val manager = NotificationManagerCompat.from(applicationContext)
         if (!manager.areNotificationsEnabled()) return
         NotificationChannels.create(applicationContext)
@@ -67,10 +73,11 @@ class NotificationRefreshWorker @AssistedInject constructor(
 
     private fun post(manager: NotificationManagerCompat, id: Int, title: String, body: String) {
         val notification = NotificationCompat.Builder(applicationContext, NotificationChannels.ALERTS)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(UiR.drawable.ic_stat_submark)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, id))
             .setAutoCancel(true)
             .build()
         manager.notify(id, notification)

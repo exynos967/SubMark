@@ -21,6 +21,7 @@ import dagger.assisted.AssistedInject
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.ApiBudgetDao
 import io.github.submark.core.database.dao.ServiceConnectionDao
+import io.github.submark.core.ui.navigation.AppLaunchIntents
 import io.github.submark.feature.integrations.R
 import io.github.submark.feature.integrations.panel.data.BudgetComputation
 import io.github.submark.feature.integrations.panel.data.BudgetSnapshot
@@ -83,12 +84,15 @@ class PanelRefreshWorker @AssistedInject constructor(
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastStatus = prefs.getString(markerKey, null)
         if (lastStatus == computation.status.name || (computation.status == BudgetStatus.WARNING && lastStatus == BudgetStatus.OVER.name)) return
-        prefs.edit().putString(markerKey, computation.status.name).apply()
 
-        ensureChannel()
+        val notificationManager = NotificationManagerCompat.from(applicationContext)
+        if (!notificationManager.areNotificationsEnabled()) return
         if (Build.VERSION.SDK_INT >= 33 &&
             applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
+
+        ensureChannel()
+        prefs.edit().putString(markerKey, computation.status.name).apply()
         val title = applicationContext.getString(R.string.panel_alert_title, name)
         val text = if (computation.status == BudgetStatus.OVER) {
             applicationContext.getString(R.string.panel_alert_over)
@@ -96,12 +100,13 @@ class PanelRefreshWorker @AssistedInject constructor(
             applicationContext.getString(R.string.panel_alert_warning, thresholdPercent)
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
             .setContentTitle(title)
             .setContentText(text)
+            .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, id.hashCode()))
             .setAutoCancel(true)
             .build()
-        NotificationManagerCompat.from(applicationContext).notify(id.hashCode(), notification)
+        notificationManager.notify(id.hashCode(), notification)
     }
 
     private fun ensureChannel() {

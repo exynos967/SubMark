@@ -108,6 +108,7 @@
     <string name="notifications_section_preview">下次提醒</string>
     <string name="notifications_preview_empty">未来 60 天内没有提醒</string>
     <string name="notifications_calendar_sync_sub">同时添加到系统日历</string>
+    <string name="notifications_disabled_banner">通知当前已关闭或未授予权限，在重新启用通知前提醒不会触发。</string>
 
     <!-- Diagnostics screen -->
     <string name="notifications_diagnostics_title">通知诊断</string>

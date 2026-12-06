@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +34,16 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.ui.component.EmptyState
 import io.github.submark.core.ui.component.SettingsGroup
 import io.github.submark.core.ui.component.SettingsSwitchRow
 import io.github.submark.core.ui.component.SettingsValueRow
 import io.github.submark.core.ui.component.TimePickerField
+import io.github.submark.core.ui.theme.SubMarkTheme
 import io.github.submark.feature.notifications.R
 import io.github.submark.feature.notifications.ui.common.ChoiceDialog
 import io.github.submark.feature.notifications.ui.common.NotificationPage
@@ -56,6 +63,16 @@ fun SubscriptionRemindersScreenRoute(
     ) { grants ->
         val granted = grants[Manifest.permission.READ_CALENDAR] == true && grants[Manifest.permission.WRITE_CALENDAR] == true
         if (granted) viewModel.setCalendarSyncEnabled(true)
+        viewModel.refreshPermissions()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshPermissions()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
@@ -100,6 +117,30 @@ internal fun SubscriptionRemindersScreen(
         onBack = onBack,
         loading = state.loading,
     ) {
+        if (!state.masterEnabled || !state.permissionGranted) {
+            val colors = SubMarkTheme.extendedColors
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = colors.warningContainer,
+                contentColor = colors.onWarningContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(16.dp),
+                ) {
+                    Icon(Icons.Rounded.NotificationsOff, contentDescription = null)
+                    Text(
+                        stringResource(R.string.notifications_disabled_banner),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+
         SettingsGroup(footer = stringResource(R.string.notifications_custom_switch_footer)) {
             SettingsSwitchRow(
                 title = stringResource(R.string.notifications_custom_switch),

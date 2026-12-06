@@ -62,6 +62,15 @@ fun NotificationSettingsScreenRoute(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { viewModel.onPermissionResult() }
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants[Manifest.permission.READ_CALENDAR] == true && grants[Manifest.permission.WRITE_CALENDAR] == true) {
+            viewModel.setCalendarSyncEnabled(true)
+        } else {
+            viewModel.refreshPermissions()
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -101,7 +110,22 @@ fun NotificationSettingsScreenRoute(
         },
         onOpenSettings = { openAppNotificationSettings(context) },
         onOpenExactAlarmSettings = { openExactAlarmSettings(context) },
-        onEvent = viewModel::apply,
+        onEvent = { event ->
+            when {
+                event is NotificationSettingsAction.SetEnabled && event.enabled && !state.permissionGranted -> {
+                    viewModel.apply(event)
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                event is NotificationSettingsAction.SetCalendarSync && event.enabled && !state.calendarPermissionGranted -> {
+                    calendarPermissionLauncher.launch(
+                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                    )
+                }
+                else -> viewModel.apply(event)
+            }
+        },
         onOpenDiagnostics = { onNavigate(NotificationDiagnosticsRoute) },
         onOpenSubscription = { id -> onNavigate(SubscriptionRemindersRoute(id)) },
     )

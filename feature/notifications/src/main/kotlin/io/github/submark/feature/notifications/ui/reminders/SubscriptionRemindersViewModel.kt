@@ -18,6 +18,7 @@ import io.github.submark.feature.notifications.data.ReminderRebuildService
 import io.github.submark.feature.notifications.data.ReminderTriggers
 import io.github.submark.feature.notifications.data.ReminderTrigger
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -39,6 +40,8 @@ data class SubscriptionRemindersUiState(
     val calendarSyncEnabled: Boolean = false,
     val globalCalendarSyncEnabled: Boolean = false,
     val calendarPermissionGranted: Boolean = false,
+    val masterEnabled: Boolean = true,
+    val permissionGranted: Boolean = true,
     val preview: List<LocalDateTime> = emptyList(),
 )
 
@@ -59,6 +62,7 @@ class SubscriptionRemindersViewModel @Inject constructor(
 ) : ViewModel() {
     private val subscriptionId = savedStateHandle.toRoute<SubscriptionRemindersRoute>().subscriptionId
 
+    private val permissionTick = MutableStateFlow(0)
     private val _events = Channel<SubscriptionRemindersEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
@@ -66,7 +70,8 @@ class SubscriptionRemindersViewModel @Inject constructor(
         subscriptionRepository.observe(subscriptionId),
         extrasRepository.observeReminders(subscriptionId),
         settingsRepository.settings,
-    ) { sub, reminders, appSettings ->
+        permissionTick,
+    ) { sub, reminders, appSettings, _ ->
         if (sub == null) return@combine SubscriptionRemindersUiState(loading = false, missing = true)
         val prefs = appSettings.notifications
         val zone = time.zone()
@@ -82,12 +87,14 @@ class SubscriptionRemindersViewModel @Inject constructor(
             calendarSyncEnabled = sub.calendarSyncEnabled,
             globalCalendarSyncEnabled = prefs.calendarSyncEnabled,
             calendarPermissionGranted = calendarSync.hasPermission(),
+            masterEnabled = prefs.enabled,
+            permissionGranted = rebuild.hasPermission(),
             preview = triggers.map { it.triggerAt },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionRemindersUiState())
 
     fun refreshPermissions() {
-        // state reads the permission only when combine re-emits; force a settings touch instead.
+        permissionTick.value++
     }
 
     fun setCustomEnabled(enabled: Boolean) {

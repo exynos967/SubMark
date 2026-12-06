@@ -2,8 +2,10 @@ package io.github.submark.feature.notifications.ui.diagnostics
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -13,6 +15,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.submark.core.ui.component.SettingsGroup
 import io.github.submark.core.ui.component.SettingsValueRow
@@ -33,7 +38,18 @@ fun NotificationDiagnosticsScreenRoute(
     val clipboard = LocalClipboardManager.current
     val copiedLabel = stringResource(R.string.notifications_diag_copied)
     val rebuiltLabel = stringResource(R.string.notifications_diag_rebuilt)
-    val snackbarState = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    val testScheduledLabel = stringResource(R.string.notifications_test_scheduled)
+    val testNoPermissionLabel = stringResource(R.string.notifications_test_no_permission)
+    val snackbarState = remember { SnackbarHostState() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -43,6 +59,8 @@ fun NotificationDiagnosticsScreenRoute(
                     snackbarState.showSnackbar(copiedLabel)
                 }
                 DiagnosticsEvent.Rebuilt -> snackbarState.showSnackbar(rebuiltLabel)
+                DiagnosticsEvent.TestScheduled -> snackbarState.showSnackbar(testScheduledLabel)
+                DiagnosticsEvent.TestNoPermission -> snackbarState.showSnackbar(testNoPermissionLabel)
             }
         }
     }

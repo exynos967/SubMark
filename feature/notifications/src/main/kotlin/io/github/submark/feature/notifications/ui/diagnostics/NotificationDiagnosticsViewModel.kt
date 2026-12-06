@@ -32,6 +32,8 @@ data class DiagnosticsUiState(
 sealed interface DiagnosticsEvent {
     data object Rebuilt : DiagnosticsEvent
     data class Copied(val text: String) : DiagnosticsEvent
+    data object TestScheduled : DiagnosticsEvent
+    data object TestNoPermission : DiagnosticsEvent
 }
 
 @HiltViewModel
@@ -53,11 +55,12 @@ class NotificationDiagnosticsViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch {
+            NotificationChannels.create(context)
             val prefs = settingsRepository.settings.first().notifications
             val manager = context.getSystemService(android.app.NotificationManager::class.java)
             val channelStates = NotificationChannels.ALL.map { id ->
                 val channel = manager?.getNotificationChannel(id)
-                id to (channel == null || channel.importance != android.app.NotificationManager.IMPORTANCE_NONE)
+                id to (channel != null && channel.importance != android.app.NotificationManager.IMPORTANCE_NONE)
             }
             _state.value = DiagnosticsUiState(
                 loading = false,
@@ -94,5 +97,12 @@ class NotificationDiagnosticsViewModel @Inject constructor(
         _events.trySend(DiagnosticsEvent.Copied(text))
     }
 
-    fun sendTest() = rebuild.scheduleTest()
+    fun sendTest() {
+        if (!rebuild.hasPermission()) {
+            _events.trySend(DiagnosticsEvent.TestNoPermission)
+        } else {
+            rebuild.scheduleTest()
+            _events.trySend(DiagnosticsEvent.TestScheduled)
+        }
+    }
 }
