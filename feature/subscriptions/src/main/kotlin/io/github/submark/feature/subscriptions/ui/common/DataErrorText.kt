@@ -65,6 +65,8 @@ fun InvalidReason.toUiText(): UiText = UiText.res(
         InvalidReason.PERCENT_OUT_OF_RANGE,
         InvalidReason.UNSUPPORTED_EXPORT_VERSION,
         InvalidReason.MALFORMED_EXPORT,
+        InvalidReason.PAYLOAD_TOO_LARGE,
+        InvalidReason.MISSING_PHOTO,
         -> R.string.subscriptions_error_generic_invalid
         InvalidReason.NOT_SYSTEM -> R.string.subscriptions_error_not_system
     },

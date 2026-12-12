@@ -71,6 +71,8 @@ val InvalidReason.messageRes: Int
         InvalidReason.PERCENT_OUT_OF_RANGE -> R.string.money_invalid_percent_range
         InvalidReason.NOT_SYSTEM -> R.string.money_invalid_not_system
         InvalidReason.UNSUPPORTED_EXPORT_VERSION -> R.string.money_invalid_export_version
+        InvalidReason.PAYLOAD_TOO_LARGE,
+        InvalidReason.MISSING_PHOTO,
         InvalidReason.MALFORMED_EXPORT -> R.string.money_invalid_malformed_export
     }
 

@@ -29,6 +29,7 @@ import io.github.submark.core.database.dao.SubscriptionExtrasDao
 import io.github.submark.core.database.dao.TagDao
 import io.github.submark.core.database.dao.WalletDao
 import io.github.submark.core.model.ApiServiceType
+import io.github.submark.core.model.BigDecimalSerializer
 import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.ImportResult
@@ -93,25 +94,48 @@ class ExportService @Inject internal constructor(
 
     fun encode(bundle: ExportBundle): String = json.encodeToString(ExportBundle.serializer(), bundle.sanitized())
 
-    fun decode(text: String): DataResult<ExportBundle> {
-        val bundle = try {
-            json.decodeFromJsonElement(ExportBundle.serializer(), LegacyExport.upgrade(json.parseToJsonElement(text)))
-        } catch (e: DateTimeParseException) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
-        } catch (e: SerializationException) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
-        } catch (e: IllegalArgumentException) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
-        }
-        validateBundle(bundle)?.let { return DataResult.Failure(it) }
-        return DataResult.Success(bundle)
-    }
+    fun decode(text: String): DataResult<ExportBundle> = decode(json, text)
 
-    private fun validateBundle(bundle: ExportBundle): DataError? = when {
-        bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name")
-        bundle.paymentRecords.any { it.amount.signum() < 0 } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "negative payment amount")
-        bundle.exportVersion > ExportBundle.CURRENT_VERSION -> DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString())
-        else -> null
+    companion object {
+        fun decode(json: Json, text: String): DataResult<ExportBundle> {
+            val bundle = try {
+                json.decodeFromJsonElement(ExportBundle.serializer(), LegacyExport.upgrade(json.parseToJsonElement(text)))
+            } catch (e: DateTimeParseException) {
+                return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+            } catch (e: SerializationException) {
+                return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+            } catch (e: IllegalArgumentException) {
+                return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+            }
+            validateBundle(bundle)?.let { return DataResult.Failure(it) }
+            return DataResult.Success(bundle)
+        }
+
+        private fun validateBundle(bundle: ExportBundle): DataError? = when {
+            !validAmounts(bundle) -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "invalid amount")
+            bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name")
+            bundle.paymentRecords.any { it.amount.signum() < 0 } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "negative payment amount")
+            bundle.exportVersion > ExportBundle.CURRENT_VERSION -> DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString())
+            else -> null
+        }
+
+        // Direct imports may supply a constructed bundle without going through a decoder.
+        private fun validAmounts(bundle: ExportBundle): Boolean = try {
+            fun check(value: BigDecimal?) { value?.let(BigDecimalSerializer::validate) }
+            bundle.currencies.forEach { check(it.usdRate) }
+            bundle.wallets.forEach { check(it.balance); check(it.creditLimit) }
+            bundle.subscriptions.forEach { check(it.price); check(it.originalPrice) }
+            bundle.paymentRecords.forEach { check(it.amount) }
+            bundle.walletTransactions.forEach {
+                check(it.amount); check(it.signedDelta); check(it.balanceAfter); check(it.sourceAmount)
+            }
+            bundle.sharedMembers.forEach { check(it.ratioPercent); check(it.fixedAmount) }
+            bundle.priceRecords.forEach { check(it.price) }
+            bundle.apiBudgetConfigs.forEach { check(it.dailyBudget); check(it.monthlyBudget) }
+            true
+        } catch (_: SerializationException) {
+            false
+        }
     }
 
     /**
@@ -121,7 +145,7 @@ class ExportService @Inject internal constructor(
     suspend fun import(
         bundle: ExportBundle,
         mode: RestoreMode,
-        photoBytes: Map<String, ByteArray> = emptyMap(),
+        photoBytes: Map<String, ByteArray>? = null,
         beforeCommit: (suspend () -> Unit)? = null,
     ): DataResult<ImportResult> = importMutex.withLock {
         validateBundle(bundle)?.let { return@withLock DataResult.Failure(it) }

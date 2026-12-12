@@ -53,6 +53,7 @@ import io.github.submark.feature.share.R
 import io.github.submark.feature.share.data.PosterSaveResult
 import io.github.submark.feature.share.data.PosterStorage
 import io.github.submark.feature.share.data.QrBitmap
+import io.github.submark.feature.share.data.QrPayloadCodec
 import io.github.submark.feature.share.ui.poster.SharePoster
 import io.github.submark.feature.share.ui.rememberPosterTask
 import java.time.LocalDate
@@ -110,10 +111,11 @@ fun ShareSubscriptionScreen(
             )
             else -> {
                 val sub = uiState.subscription
-                val qrBitmap = remember(uiState.qrContent) {
-                    uiState.qrContent?.let { runCatching { QrBitmap.encode(it, sizePx = 512) }.getOrNull() }
+                val qrBitmap = remember(uiState.qr) {
+                    (uiState.qr as? QrPayloadCodec.EncodeResult.Success)?.content?.let { runCatching { QrBitmap.encode(it, sizePx = 512) }.getOrNull() }
                 }
 
+                val qrFailed = uiState.showQr && qrBitmap == null
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -149,6 +151,14 @@ fun ShareSubscriptionScreen(
                                         }
                                     },
                                 )
+                                if (qrFailed) {
+                                    Text(
+                                        stringResource(if (uiState.qr == QrPayloadCodec.EncodeResult.InvalidFields) {
+                                            R.string.share_qr_invalid
+                                        } else R.string.share_qr_too_large),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }
@@ -226,7 +236,7 @@ fun ShareSubscriptionScreen(
                                         )
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && !qrFailed,
                                 modifier = Modifier.weight(1f),
                             ) { Text(stringResource(R.string.share_save)) }
                             OutlinedButton(
@@ -258,7 +268,7 @@ fun ShareSubscriptionScreen(
                                         }
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && !qrFailed,
                                 modifier = Modifier.weight(1f),
                             ) { Text(stringResource(R.string.share_send)) }
                         }

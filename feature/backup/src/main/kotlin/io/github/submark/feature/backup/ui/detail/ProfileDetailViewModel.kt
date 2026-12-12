@@ -22,6 +22,7 @@ import io.github.submark.feature.backup.data.BackupManifest
 import io.github.submark.feature.backup.data.BackupRunner
 import io.github.submark.feature.backup.data.BackupScheduler
 import io.github.submark.feature.backup.ui.common.toUiText
+import io.github.submark.feature.backup.ui.common.backupErrorText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -127,7 +128,7 @@ class ProfileDetailViewModel @Inject constructor(
                 is DataResult.Success -> extra.value = extra.value.copy(remote = result.value, remoteLoading = false)
                 is DataResult.Failure -> {
                     extra.value = extra.value.copy(remote = null, remoteLoading = false)
-                    snackbar.send(SnackbarMessage(UiText.res(R.string.backup_error_network, result.error.toString())))
+                    snackText(result.error.backupErrorText())
                 }
             }
         }

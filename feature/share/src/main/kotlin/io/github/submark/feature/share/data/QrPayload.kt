@@ -59,6 +59,12 @@ object QrPayloadCodec {
         val children: List<Payload> = emptyList(),
     )
 
+    sealed interface EncodeResult {
+        data class Success(val content: String) : EncodeResult
+        data object InvalidFields : EncodeResult
+        data object TooLarge : EncodeResult
+    }
+
     sealed interface DecodeResult {
         data class Success(val payload: Payload) : DecodeResult
         data object NotSubMark : DecodeResult
@@ -78,7 +84,7 @@ object QrPayloadCodec {
     ): Payload = Payload(
         name = sub.name,
         kind = sub.kind,
-        price = sub.price.toPlainString(),
+        price = if (sub.price.scale() in -15..8) sub.price.toPlainString() else sub.price.toString(),
         currency = sub.currencyCode,
         cycle = sub.billingCycle,
         cycleCount = sub.customCycleCount,
@@ -102,8 +108,10 @@ object QrPayloadCodec {
     )
 
     /** Encodes to the full `submark://import?...` string. */
-    fun encode(payload: Payload): String {
+    fun encode(payload: Payload): EncodeResult {
+        if (!payload.valid()) return EncodeResult.InvalidFields
         val raw = json.encodeToString(Payload.serializer(), payload).encodeToByteArray()
+        if (raw.size > MAX_INFLATED_BYTES) return EncodeResult.TooLarge
         val deflater = Deflater(Deflater.BEST_COMPRESSION)
         deflater.setInput(raw)
         deflater.finish()
@@ -114,8 +122,9 @@ object QrPayloadCodec {
             out.write(buffer, 0, n)
         }
         deflater.end()
+        if (out.size() > MAX_DECODED_BYTES) return EncodeResult.TooLarge
         val data = Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
-        return "$SCHEME_PREFIX?v=${payload.v}&d=$data"
+        return EncodeResult.Success("$SCHEME_PREFIX?v=${payload.v}&d=$data")
     }
 
     /** Decodes a `submark://import` string; tolerant of surrounding whitespace. */
@@ -157,13 +166,17 @@ object QrPayloadCodec {
             val payload = json.decodeFromJsonElement(Payload.serializer(), root)
             when {
                 payload.v != CURRENT_VERSION -> DecodeResult.UnsupportedVersion
-                !payload.validFields() || payload.children.any { !it.validFields() } -> DecodeResult.Malformed
+                !payload.valid() -> DecodeResult.Malformed
                 else -> DecodeResult.Success(payload)
             }
         } catch (e: Exception) {
             DecodeResult.Malformed
         }
     }
+
+    private fun Payload.valid(): Boolean =
+        validFields() && children.size <= MAX_CHILDREN &&
+            children.all { it.children.isEmpty() && it.validFields() }
 
     private fun Payload.validFields(): Boolean =
         v == CURRENT_VERSION && name.isNotBlank() && name.length <= 200 &&

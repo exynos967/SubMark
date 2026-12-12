@@ -10,9 +10,7 @@ import io.github.submark.core.data.backup.DataResetService
 import io.github.submark.core.data.backup.ExportService
 import io.github.submark.core.data.backup.RESTORE_STAGING_DIR
 import io.github.submark.core.data.currency.CurrencyRepository
-import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
-import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
@@ -20,6 +18,9 @@ import io.github.submark.core.ui.format.UiText
 import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.backup.R
 import io.github.submark.feature.backup.data.ExportImport
+import io.github.submark.feature.backup.data.MissingPhotoException
+import io.github.submark.feature.backup.data.PayloadTooLargeException
+import io.github.submark.feature.backup.ui.common.backupErrorText
 import io.github.submark.feature.backup.data.MemberCleanupService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -102,7 +103,7 @@ class DataManagementViewModel @Inject constructor(
         if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            val ok = runCatching {
+            val failure = runCatching {
                 withContext(Dispatchers.IO) {
                     check(session.unlocked)
                     val bundle = export.export()
@@ -110,9 +111,15 @@ class DataManagementViewModel @Inject constructor(
                     val stream = context.contentResolver.openOutputStream(uri) ?: error("no stream")
                     stream.use { ExportImport.write(export, bundle, photosDir(), it) }
                 }
-            }.isSuccess
+            }.exceptionOrNull()
             _ephemeral.value = _ephemeral.value.copy(busy = false)
-            snack(UiText.res(if (ok) R.string.backup_export_done else R.string.backup_export_failed))
+            snack(UiText.res(when (failure) {
+                null -> R.string.backup_export_done
+                is PayloadTooLargeException -> R.string.backup_error_too_large
+                is MissingPhotoException -> R.string.backup_error_missing_photo
+                is kotlinx.coroutines.CancellationException -> throw failure
+                else -> R.string.backup_export_failed
+            }))
         }
     }
 
@@ -134,7 +141,7 @@ class DataManagementViewModel @Inject constructor(
             when (val read = ExportImport.read(export, stream)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
-                    snack(importErrorText(read.error))
+                    snack(read.error.backupErrorText())
                 }
                 is DataResult.Success -> {
                     pendingDocument = read.value
@@ -158,7 +165,7 @@ class DataManagementViewModel @Inject constructor(
             when (val imported = export.import(doc.bundle, mode, doc.photos)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
-                    snack(importErrorText(imported.error))
+                    snack(imported.error.backupErrorText())
                 }
                 is DataResult.Success -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false, importResult = imported.value)
@@ -176,15 +183,6 @@ class DataManagementViewModel @Inject constructor(
 
     fun dismissImportResult() {
         _ephemeral.value = _ephemeral.value.copy(importResult = null)
-    }
-
-    private fun importErrorText(error: DataError): UiText = when (error) {
-        is DataError.Invalid -> when (error.reason) {
-            InvalidReason.MALFORMED_EXPORT -> UiText.res(R.string.backup_import_malformed)
-            InvalidReason.UNSUPPORTED_EXPORT_VERSION -> UiText.res(R.string.backup_import_unsupported)
-            else -> UiText.res(R.string.backup_import_failed)
-        }
-        else -> UiText.res(R.string.backup_import_failed)
     }
 
     // ---------------------------------------------------------------- cleanup

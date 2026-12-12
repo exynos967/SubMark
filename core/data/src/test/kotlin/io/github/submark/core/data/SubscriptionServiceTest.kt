@@ -63,6 +63,22 @@ class SubscriptionServiceTest {
         assertThat(sub.nextPaymentDate).isEqualTo(LocalDate.of(2026, 4, 10))
     }
 
+    @Test fun delayedCalendarWritesCannotUndoPaymentOrResurrectDeletedSubscription() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        val dao = h.db.subscriptionDao()
+        val snapshot = h.get(id)
+        h.subscriptions.markPaid(id, false).orFail()
+        val paid = h.get(id)
+        assertThat(paid.nextPaymentDate).isNotEqualTo(snapshot.nextPaymentDate)
+        dao.updateCalendarSync(id, true, snapshot.calendarEventId)
+        dao.updateCalendarEventId(id, 17)
+        assertThat(h.get(id)).isEqualTo(paid.copy(calendarSyncEnabled = true, calendarEventId = 17))
+        dao.deleteById(id)
+        assertThat(dao.updateCalendarEventId(id, 18)).isEqualTo(0)
+        assertThat(dao.updateCalendarSync(id, false, null)).isEqualTo(0)
+        assertThat(dao.get(id)).isNull()
+    }
+
     @Test fun staleReminderCannotPayAnotherCycle() = runTest {
         val id = h.create(SubscriptionDraft(h.subscription()))
         val due = requireNotNull(h.get(id).nextPaymentDate)

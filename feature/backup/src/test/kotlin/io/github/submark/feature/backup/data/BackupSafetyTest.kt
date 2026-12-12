@@ -1,6 +1,9 @@
 package io.github.submark.feature.backup.data
 
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.backup.ExportService
+import io.github.submark.core.data.result.DataError
+import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.model.BackupJob
 import io.github.submark.core.model.BackupJobKind
 import io.github.submark.core.model.BackupJobPhase
@@ -82,8 +85,45 @@ class BackupSafetyTest {
         ExportImport.writeDocument(json, bundle, dir, out)
         val doc = ExportImport.readDocument(out.toByteArray().inputStream())
         assertThat(doc.bundleJson).isEqualTo(json)
-        assertThat(doc.photos[photo.fileName]).isEqualTo(bytes)
-        assertThat(ExportImport.readDocument(json.byteInputStream())).isEqualTo(ExportImport.Document(json, emptyMap()))
+        assertThat(doc.photos?.get(photo.fileName)).isEqualTo(bytes)
+        assertThat(ExportImport.readDocument(json.byteInputStream())).isEqualTo(ExportImport.Document(json, null))
+    }
+
+    private fun zipped(text: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("data.json"))
+            zip.write(text.encodeToByteArray())
+        }
+        return out.toByteArray()
+    }
+
+    private fun decode(bytes: ByteArray) =
+        ExportImport.decode(bytes.inputStream()) { ExportService.decode(Json, it) }
+
+    @Test fun extremeAmountsFailInBothFormatsAndEmptyZipPhotosKeepTheirIdentity() {
+        fun json(amount: String) = """{"appVersion":"1","createdAt":"1970-01-01T00:00:00Z","currencies":[{"code":"USD","name":"Dollar","symbol":"USD","usdRate":"$amount"}]}"""
+        assertThat(decode(zipped(json("1"))).getOrNull()!!.photos).isEmpty()
+        assertThat(decode(json("1").encodeToByteArray()).getOrNull()!!.photos).isNull()
+        for (price in listOf("1e100000", "1e-100000")) {
+            for (bytes in listOf(zipped(json(price)), json(price).encodeToByteArray())) {
+                assertThat((decode(bytes).errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+            }
+        }
+    }
+
+    @Test fun exportRefusesMissingPhotosAndCountsCompressedHeaders() {
+        val dir = temp.newFolder("photos")
+        val photo = SubscriptionPhoto(subscriptionId = "sub", fileName = "picture.png", createdAt = Instant.EPOCH)
+        val bundle = ExportBundle(appVersion = "1", createdAt = Instant.EPOCH, subscriptionPhotos = listOf(photo))
+        val out = ByteArrayOutputStream()
+        assertThrows(MissingPhotoException::class.java) { ExportImport.writeDocument("{}", bundle, dir, out) }
+        assertThat(out.size()).isEqualTo(0)
+        File(dir, photo.fileName).writeBytes(byteArrayOf(1))
+        assertThrows(PayloadTooLargeException::class.java) {
+            ExportImport.writeDocument("{}", bundle, dir, out, maxArchiveBytes = 128)
+        }
+        assertThat(out.size()).isAtMost(128)
     }
 
     @Test fun limitsApplyToUnknownZipEntriesAndChunkedInput() {
@@ -104,7 +144,7 @@ class BackupSafetyTest {
             return out.toByteArray()
         }
         for (bytes in listOf(archive(500, 0), archive(1, 10241), archive(7, 9600))) {
-            assertThrows(IOException::class.java) { ExportImport.readDocument(bytes.inputStream()) }
+            assertThat((decode(bytes).errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.PAYLOAD_TOO_LARGE)
         }
     }
 }

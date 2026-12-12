@@ -31,14 +31,14 @@ object ExportImport {
 
     data class Document(
         val bundleJson: String,
-        /** photo file name → bytes (already read). */
-        val photos: Map<String, ByteArray>,
+        /** null only for legacy JSON; a ZIP may contain no photo entries. */
+        val photos: Map<String, ByteArray>?,
     )
 
     data class Outcome(
         val bundle: ExportBundle,
         /** photo file name → bytes to restore under the photos directory. */
-        val photos: Map<String, ByteArray>,
+        val photos: Map<String, ByteArray>?,
     )
 
     fun isSafeFileName(name: String): Boolean = io.github.submark.core.data.backup.isSafeFileName(name)
@@ -51,47 +51,50 @@ object ExportImport {
     fun write(service: ExportService, bundle: ExportBundle, photosDir: File, out: OutputStream) =
         writeDocument(service.encode(bundle), bundle, photosDir, out)
 
-    internal fun writeDocument(text: String, bundle: ExportBundle, photosDir: File, out: OutputStream) {
+    internal fun writeDocument(text: String, bundle: ExportBundle, photosDir: File, out: OutputStream, maxArchiveBytes: Int = MAX_ARCHIVE) {
         val files = bundle.subscriptionPhotos.map { photo ->
             safePhotoFile(photosDir, photo.fileName) ?: throw IOException("unsafe photo path")
         }.distinct()
+        if (files.any { !it.isFile || it.length() == 0L }) throw MissingPhotoException()
         val data = text.encodeToByteArray()
-        if (data.size > MAX_JSON || files.count { it.isFile } >= MAX_ENTRIES) throw IOException("Backup too large")
+        if (data.size > MAX_JSON || files.size >= MAX_ENTRIES) throw PayloadTooLargeException()
         var remaining = MAX_ARCHIVE - data.size
-        if (files.none { it.isFile }) {
+        if (files.isEmpty()) {
             out.use { it.write(data) }
             return
         }
-        ZipOutputStream(out.buffered()).use { zip ->
+        ZipOutputStream(LimitedOutput(out, maxArchiveBytes).buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(DATA_ENTRY))
             zip.write(data)
             zip.closeEntry()
             files.forEach { file ->
-                if (file.isFile) {
-                    zip.putNextEntry(ZipEntry(PHOTOS_PREFIX + file.name))
-                    file.inputStream().use {
-                        remaining -= LimitedInput(it, minOf(MAX_PHOTO, remaining)).copyTo(zip).toInt()
-                    }
-                    zip.closeEntry()
+                zip.putNextEntry(ZipEntry(PHOTOS_PREFIX + file.name))
+                file.inputStream().use {
+                    val count = LimitedInput(it, minOf(MAX_PHOTO, remaining)).copyTo(zip).toInt()
+                    if (count == 0) throw MissingPhotoException()
+                    remaining -= count
                 }
+                zip.closeEntry()
             }
         }
     }
 
     /** Reads a JSON or ZIP document. JSON = whole input; ZIP = data.json + photo entries under `photos/`. */
     suspend fun read(service: ExportService, input: InputStream): DataResult<Outcome> = withContext(Dispatchers.IO) {
-        input.use { decode(service, it) }
+        input.use { decode(it, service::decode) }
     }
 
-    internal fun decode(service: ExportService, input: InputStream): DataResult<Outcome> {
+    internal fun decode(input: InputStream, decodeBundle: (String) -> DataResult<ExportBundle>): DataResult<Outcome> {
         val document = try {
             readDocument(input)
+        } catch (e: PayloadTooLargeException) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.PAYLOAD_TOO_LARGE))
         } catch (e: IOException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         } catch (e: IllegalArgumentException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         }
-        return when (val decoded = service.decode(document.bundleJson)) {
+        return when (val decoded = decodeBundle(document.bundleJson)) {
             is DataResult.Failure -> decoded
             is DataResult.Success -> DataResult.Success(Outcome(decoded.value, document.photos))
         }
@@ -102,7 +105,7 @@ object ExportImport {
         raw.mark(2)
         val isZip = raw.read() == 'P'.code && raw.read() == 'K'.code
         raw.reset()
-        if (!isZip) return Document(LimitedInput(raw, MAX_JSON).readBytes().decodeToString(), emptyMap())
+        if (!isZip) return Document(LimitedInput(raw, MAX_JSON).readBytes().decodeToString(), null)
 
         var jsonText: String? = null
         val photos = mutableMapOf<String, ByteArray>()
@@ -111,7 +114,7 @@ object ExportImport {
         ZipInputStream(raw).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (++count > MAX_ENTRIES) throw IOException("Too many entries")
+                if (++count > MAX_ENTRIES) throw PayloadTooLargeException()
                 val name = entry.name.removePrefix("./")
                 val limit = if (name == DATA_ENTRY) MAX_JSON else MAX_PHOTO
                 val bytes = LimitedInput(zip, minOf(limit, remaining)).readBytes()
@@ -135,6 +138,27 @@ object ExportImport {
     }
 }
 
+internal class PayloadTooLargeException : IOException("Backup size limit exceeded")
+internal class MissingPhotoException : IOException("Missing referenced photo")
+
+// Count compressed bytes, including ZIP headers and the central directory written by close().
+private class LimitedOutput(private val target: OutputStream, private var remaining: Int) : OutputStream() {
+    override fun write(b: Int) {
+        if (remaining <= 0) throw PayloadTooLargeException()
+        target.write(b)
+        remaining--
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        if (len > remaining) throw PayloadTooLargeException()
+        target.write(b, off, len)
+        remaining -= len
+    }
+
+    override fun flush() = target.flush()
+    override fun close() = target.close()
+}
+
 /** Read at most one byte beyond the limit, including on chunked or compressed streams. */
 internal class LimitedInput(private val source: InputStream, private var remaining: Int) : InputStream() {
     override fun read(): Int = source.read().also { if (it >= 0) consume(1) }
@@ -144,7 +168,7 @@ internal class LimitedInput(private val source: InputStream, private var remaini
 
     private fun consume(count: Int) {
         remaining -= count
-        if (remaining < 0) throw IOException("Backup size limit exceeded")
+        if (remaining < 0) throw PayloadTooLargeException()
     }
 
     override fun close() = source.close()

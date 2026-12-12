@@ -42,6 +42,12 @@ interface SubscriptionDao : BaseDao<Subscription> {
     @Query("UPDATE subscriptions SET categoryId = :toId WHERE categoryId = :fromId")
     suspend fun moveCategory(fromId: String, toId: String)
 
+    @Query("UPDATE subscriptions SET calendarEventId = :eventId WHERE id = :id")
+    suspend fun updateCalendarEventId(id: String, eventId: Long?): Int
+
+    @Query("UPDATE subscriptions SET calendarSyncEnabled = :enabled, calendarEventId = :eventId WHERE id = :id")
+    suspend fun updateCalendarSync(id: String, enabled: Boolean, eventId: Long?): Int
+
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: String)
 

@@ -84,6 +84,8 @@ class BackupRunner @Inject constructor(
         /** Uploaded size differs from the staged file ("expected X, got Y"). */
         data class VerifyMismatch(val expected: Long, val actual: Long) : BackupFailure
         data object StagedMissing : BackupFailure
+        data object PayloadTooLarge : BackupFailure
+        data object MissingPhoto : BackupFailure
         data class Io(val message: String?) : BackupFailure
     }
 
@@ -153,7 +155,7 @@ class BackupRunner @Inject constructor(
                     salt = BackupCrypto.newSalt(), nonce = BackupCrypto.newNonce(),
                 ) else null
                 val size = staged.length() + if (params == null) 0 else 16
-                if (size > ExportImport.MAX_ARCHIVE) throw BackupException(BackupFailure.Io("Backup too large"))
+                if (size > ExportImport.MAX_ARCHIVE) throw PayloadTooLargeException()
                 val now = time.now()
                 val zip = staged.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
                 val payloadName = payloadName(now, time.zone(), profile.encrypt, zip)
@@ -208,6 +210,10 @@ class BackupRunner @Inject constructor(
                 dao.upsertJob(job)
                 dao.updateRunStatus(profile.id, job.startedAt, time.now(), null)
                 Outcome.Success(job)
+            } catch (e: PayloadTooLargeException) {
+                fail(profile, job, BackupFailure.PayloadTooLarge)
+            } catch (e: MissingPhotoException) {
+                fail(profile, job, BackupFailure.MissingPhoto)
             } catch (e: BackupException) {
                 fail(profile, job, e.failure)
             } catch (e: WebDavException) {
@@ -236,9 +242,7 @@ class BackupRunner @Inject constructor(
 
     internal suspend fun cleanStaging(): Set<String> = withContext(Dispatchers.IO) {
         flight.withLock {
-            val jobs = dao.getUnfinishedJobs().filter { it.kind == BackupJobKind.BACKUP }
-            cleanOrphans(stagingDir, jobs)
-            jobs.filter { it.stagedPayloadPath != null }.mapTo(mutableSetOf()) { it.profileId }
+            cleanOrphanStaging(stagingDir, dao.getUnfinishedJobs(), dao.getProfiles(), time.now(), dao::upsertJob)
         }
     }
 
@@ -269,17 +273,7 @@ class BackupRunner @Inject constructor(
             ?: return DataResult.Failure(DataError.Network("missing password"))
         val (root, rootError) = dav.rootUrl(profile)
         if (root == null) return DataResult.Failure(DataError.Network(rootError.toString()))
-        return try {
-            val entries = dav.list(profile, password, root)
-            val manifests = entries.filter { it.name.endsWith(MANIFEST_SUFFIX) }.mapNotNull { entry ->
-                runCatching {
-                    json.decodeFromString(BackupManifest.serializer(), dav.getText(profile, password, root.newBuilder().addPathSegment(entry.name).build()))
-                }.getOrNull()
-            }
-            DataResult.Success(manifests.sortedByDescending { it.createdAt })
-        } catch (e: WebDavException) {
-            DataResult.Failure(DataError.Network(e.error.toString()))
-        }
+        return listManifests(dav, profile, password, root, json)
     }
 
     sealed interface VerifyResult {
@@ -393,7 +387,7 @@ class BackupRunner @Inject constructor(
                     return fail(RestoreFailure.WrongEncryptionPassword)
                 }
             }
-            val decoded = withContext(Dispatchers.Default) { ExportImport.decode(export, plain.inputStream()) }
+            val decoded = withContext(Dispatchers.Default) { ExportImport.decode(plain.inputStream(), export::decode) }
             val document = when (decoded) {
                 is DataResult.Failure -> {
                     val error = decoded.error
@@ -478,6 +472,33 @@ internal suspend fun Mutex.restoreFlight(
     } finally {
         unlock()
     }
+}
+
+internal suspend fun listManifests(
+    dav: WebDavClient, profile: BackupProfile, password: String, root: okhttp3.HttpUrl, json: Json,
+): DataResult<List<BackupManifest>> = try {
+    val manifests = dav.list(profile, password, root)
+        .filter { it.name.endsWith(BackupRunner.MANIFEST_SUFFIX) }
+        .mapNotNull { entry ->
+            val text = dav.getText(profile, password, root.newBuilder().addPathSegment(entry.name).build())
+            runCatching { json.decodeFromString(BackupManifest.serializer(), text) }.getOrNull()
+        }
+    DataResult.Success(manifests.sortedByDescending { it.createdAt })
+} catch (e: WebDavException) {
+    val error = if (e.error == WebDavError.PayloadTooLarge) {
+        DataError.Invalid(io.github.submark.core.data.result.InvalidReason.PAYLOAD_TOO_LARGE)
+    } else DataError.Network(e.error.toString())
+    DataResult.Failure(error)
+}
+
+internal suspend fun cleanOrphanStaging(
+    dir: File, jobs: List<BackupJob>, profiles: List<BackupProfile>, now: Instant, save: suspend (BackupJob) -> Unit,
+): Set<String> {
+    val automatic = profiles.filter { it.automatic }.mapTo(hashSetOf()) { it.id }
+    val (active, canceled) = jobs.filter { it.kind == BackupJobKind.BACKUP }.partition { it.profileId in automatic }
+    canceled.forEach { save(it.copy(phase = BackupJobPhase.CANCELED, finishedAt = now, stagedPayloadPath = null)) }
+    cleanOrphans(dir, active)
+    return active.filter { it.stagedPayloadPath != null }.mapTo(mutableSetOf()) { it.profileId }
 }
 
 internal fun cleanOrphans(dir: File, jobs: List<BackupJob>) {

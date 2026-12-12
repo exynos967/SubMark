@@ -66,13 +66,11 @@ class CalendarSyncManager @Inject constructor(
     /** Toggles sync for one subscription, applying/removing its event immediately. */
     suspend fun setEnabledFor(subscriptionId: String, enabled: Boolean): CalendarSyncResult = serialized {
         val sub = repository.get(subscriptionId) ?: return@serialized CalendarSyncResult.FAILED
-        subscriptionDao.upsert(sub.copy(calendarSyncEnabled = enabled, calendarEventId = null, updatedAt = sub.updatedAt))
-        sub.calendarEventId?.let { removeEvent(it, eventUri(sub)) }
-        if (enabled) {
-            syncOne(sub.copy(calendarSyncEnabled = true, calendarEventId = null), isGloballyEnabled())
-        } else {
-            CalendarSyncResult.REMOVED
+        if (subscriptionDao.updateCalendarSync(sub.id, enabled, sub.calendarEventId) == 0) {
+            return@serialized CalendarSyncResult.FAILED
         }
+        val result = syncOne(sub.copy(calendarSyncEnabled = enabled), isGloballyEnabled())
+        if (!enabled) CalendarSyncResult.REMOVED else result
     }
 
     private suspend fun syncOne(sub: Subscription, globallyOn: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
@@ -83,7 +81,7 @@ class CalendarSyncManager @Inject constructor(
         val existing = sub.calendarEventId
         if (!wanted) {
             if (existing != null) {
-                removeEvent(existing, eventUri(sub))
+                removeEvent(existing, eventUri(sub), legacyTitle = sub.name)
                 persistEventId(sub, null)
             }
             return@withContext if (!globallyOn || !sub.calendarSyncEnabled) CalendarSyncResult.DISABLED else CalendarSyncResult.REMOVED
@@ -112,24 +110,17 @@ class CalendarSyncManager @Inject constructor(
                     putNull(CalendarContract.Events.RRULE)
                 }
             }
-            val eventId = if (existing != null) {
-                val updated = context.contentResolver.update(
-                    CalendarContract.Events.CONTENT_URI,
-                    values,
-                    EVENT_SELECTION,
-                    eventArgs(calendarId, existing, eventUri(sub)),
-                )
-                if (updated > 0) {
-                    existing
-                } else {
-                    val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                    uri?.lastPathSegment?.toLongOrNull()
-                }
-            } else {
-                val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                uri?.lastPathSegment?.toLongOrNull()
+            val updated = existing != null && mutateOwned(calendarId, existing, eventUri(sub), sub.name) { args ->
+                context.contentResolver.update(CalendarContract.Events.CONTENT_URI, values, EVENT_SELECTION, args)
             }
-            if (eventId != null && eventId != existing) persistEventId(sub, eventId)
+            if (!updated) {
+                val eventId = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                    ?.lastPathSegment?.toLongOrNull() ?: return@withContext CalendarSyncResult.FAILED
+                if (!persistEventId(sub, eventId)) {
+                    removeEvent(eventId, eventUri(sub), calendarId)
+                    return@withContext CalendarSyncResult.REMOVED
+                }
+            }
             CalendarSyncResult.SYNCED
         }.getOrElse { CalendarSyncResult.FAILED }
     }
@@ -147,21 +138,36 @@ class CalendarSyncManager @Inject constructor(
         return if (cycle.count > 1) "$base;INTERVAL=${cycle.count}" else base
     }
 
-    private suspend fun persistEventId(sub: Subscription, eventId: Long?) {
-        val fresh = subscriptionDao.get(sub.id) ?: return
-        subscriptionDao.upsert(fresh.copy(calendarEventId = eventId, updatedAt = fresh.updatedAt))
-    }
+    private suspend fun persistEventId(sub: Subscription, eventId: Long?): Boolean =
+        subscriptionDao.updateCalendarEventId(sub.id, eventId) > 0
 
     private fun eventUri(sub: Subscription) = EVENT_PREFIX + Uri.encode(sub.id)
 
-    private fun eventArgs(calendarId: Long, eventId: Long, uri: String) =
-        arrayOf(calendarId.toString(), context.packageName, eventId.toString(), uri)
+    private fun mutateOwned(
+        calendarId: Long, eventId: Long, uri: String, legacyTitle: String?, mutate: (Array<String>) -> Int,
+    ): Boolean {
+        val args = arrayOf(calendarId.toString(), context.packageName, eventId.toString(), uri)
+        if (mutate(args) > 0) return true
+        // Claim only an unmarked legacy row referenced by this subscription. Orphans never qualify.
+        if (legacyTitle == null) return false
+        val markers = ContentValues().apply {
+            put(CalendarContract.Events.CUSTOM_APP_PACKAGE, context.packageName)
+            put(CalendarContract.Events.CUSTOM_APP_URI, uri)
+        }
+        val claimed = context.contentResolver.update(
+            CalendarContract.Events.CONTENT_URI, markers, LEGACY_SELECTION,
+            arrayOf(calendarId.toString(), eventId.toString(), legacyTitle),
+        )
+        return claimed == 1 && mutate(args) > 0
+    }
 
-    private fun removeEvent(eventId: Long, uri: String, calendarId: Long? = null) {
+    private fun removeEvent(eventId: Long, uri: String, calendarId: Long? = null, legacyTitle: String? = null) {
         if (!hasPermission()) return
         runCatching {
             val owner = calendarId ?: findCalendarId() ?: return
-            context.contentResolver.delete(CalendarContract.Events.CONTENT_URI, EVENT_SELECTION, eventArgs(owner, eventId, uri))
+            mutateOwned(owner, eventId, uri, legacyTitle) { args ->
+                context.contentResolver.delete(CalendarContract.Events.CONTENT_URI, EVENT_SELECTION, args)
+            }
         }
     }
 
@@ -232,6 +238,10 @@ class CalendarSyncManager @Inject constructor(
             "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?"
         internal const val EVENT_SELECTION =
             "$OWNER_SELECTION AND ${CalendarContract.Events._ID} = ? AND ${CalendarContract.Events.CUSTOM_APP_URI} = ?"
+        internal const val LEGACY_SELECTION =
+            "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events._ID} = ? AND " +
+                "${CalendarContract.Events.CUSTOM_APP_PACKAGE} IS NULL AND ${CalendarContract.Events.CUSTOM_APP_URI} IS NULL AND " +
+                "${CalendarContract.Events.TITLE} = ?"
         const val ACCOUNT_NAME = "submark_local"
         const val CALENDAR_DISPLAY = "SubMark"
     }

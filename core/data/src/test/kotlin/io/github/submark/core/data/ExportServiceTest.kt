@@ -159,6 +159,23 @@ class ExportServiceTest {
         assertThat(h.db.tagDao().getTagIds(newSubId)).containsExactly(originalTag.id)
     }
 
+    @Test fun extremeExponentsFailBeforeRestoreOrDatabaseConversion() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        val before = h.export.export()
+        val encoded = h.export.encode(before)
+        for (price in listOf("1e100000", "1e-100000", "1".repeat(31), "0".repeat(65))) {
+            val text = encoded.replace("\"price\":\"10\"", "\"price\":\"$price\"")
+            assertThat((h.export.decode(text).errorOrNull() as DataError.Invalid).reason)
+                .isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        }
+        for (price in listOf("1e100000", "1e-100000")) {
+            val invalid = before.copy(subscriptions = listOf(h.get(id).copy(price = BigDecimal(price))))
+            val error = h.export.import(invalid, RestoreMode.EXACT).errorOrNull() as DataError.Invalid
+            assertThat(error.reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        }
+        assertThat(h.get(id)).isEqualTo(before.subscriptions.single())
+    }
+
     @Test fun negativePaymentRejectedBeforeEveryRestoreMode() = runTest {
         populate()
         val before = h.export.export()

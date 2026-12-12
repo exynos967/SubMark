@@ -33,7 +33,8 @@ data class BackupManifest(
     internal fun validationFailure(requireEncryption: Boolean): BackupRunner.RestoreFailure? {
         if (manifestVersion !in 1..CURRENT_MANIFEST_VERSION) return BackupRunner.RestoreFailure.UnsupportedManifestVersion
         if (requireEncryption && !encrypted) return BackupRunner.RestoreFailure.EncryptionRequired
-        if (!ExportImport.isSafeFileName(payloadFileName) || sizeBytes !in 1L..ExportImport.MAX_ARCHIVE.toLong() ||
+        if (sizeBytes > ExportImport.MAX_ARCHIVE) return BackupRunner.RestoreFailure.Dav(WebDavError.PayloadTooLarge)
+        if (!ExportImport.isSafeFileName(payloadFileName) || sizeBytes < 1 ||
             (encrypted && runCatching { params() }.isFailure)
         ) return BackupRunner.RestoreFailure.InvalidManifest
         if (exportVersion > ExportBundle.CURRENT_VERSION) return BackupRunner.RestoreFailure.UnsupportedExportVersion(exportVersion)

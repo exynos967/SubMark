@@ -52,6 +52,18 @@ class PhotoRestoreTest {
         )
     }
 
+    @Test fun zipRequiresPhotoBytesExceptForSkippedMergeRows() = runTest {
+        val doc = incoming("absent.png")
+        for (mode in RestoreMode.entries) {
+            val error = h.export.import(doc, mode, emptyMap()).errorOrNull() as DataError.Invalid
+            assertThat(error.reason).isEqualTo(io.github.submark.core.data.result.InvalidReason.MISSING_PHOTO)
+            assertThat(h.db.subscriptionDao().get(doc.subscriptions.single().id)).isNull()
+        }
+        h.export.import(h.export.export(), RestoreMode.MERGE, emptyMap()).orFail()
+        assertThat(original.readText()).isEqualTo("local")
+        h.export.import(doc, RestoreMode.MERGE).orFail()
+    }
+
     @Test fun exactAndMergeRollbackRoomAndPublishedFilesOnLateFailure() = runTest {
         for (mode in listOf(RestoreMode.EXACT, RestoreMode.MERGE)) {
             val doc = incoming(original.name, "new.png")

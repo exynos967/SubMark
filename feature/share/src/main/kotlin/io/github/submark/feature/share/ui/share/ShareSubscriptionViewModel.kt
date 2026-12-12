@@ -37,7 +37,7 @@ data class ShareUiState(
     /** null until the user enables the QR toggle for the first time (drives the privacy dialog). */
     val qrPrivacyAcknowledged: Boolean = true,
     val includePrivate: Boolean = false,
-    val qrContent: String? = null,
+    val qr: QrPayloadCodec.EncodeResult? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -82,7 +82,7 @@ class ShareSubscriptionViewModel @Inject constructor(
             posterStyle = s.share.posterStyle,
         )
         val childCategories = emptyMap<String, Category?>()
-        val qrContent = if (edits.showQr) {
+        val qr = if (edits.showQr) {
             QrPayloadCodec.encode(
                 QrPayloadCodec.fromSubscription(
                     sub = sub,
@@ -107,7 +107,7 @@ class ShareSubscriptionViewModel @Inject constructor(
             posterStyle = edits.posterStyle,
             qrPrivacyAcknowledged = s.share.qrPrivacyAcknowledged,
             includePrivate = includePrivate,
-            qrContent = qrContent,
+            qr = qr,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareUiState())
 

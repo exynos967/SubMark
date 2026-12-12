@@ -1,5 +1,7 @@
 package io.github.submark.core.data.backup
 
+import io.github.submark.core.data.result.InvalidReason
+import io.github.submark.core.data.result.abort
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SubscriptionPhoto
 import io.github.submark.core.model.newId
@@ -10,7 +12,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /** One import only. Keep the undo log until Room has actually committed. */
-internal class PhotoRestore(private val filesDir: File, private val bytes: Map<String, ByteArray>) {
+internal class PhotoRestore(private val filesDir: File, private val bytes: Map<String, ByteArray>?) {
     private val dir = File(filesDir, "photos")
     private val stagingRoot = File(filesDir, RESTORE_STAGING_DIR)
     private var stage: File? = null
@@ -37,6 +39,8 @@ internal class PhotoRestore(private val filesDir: File, private val bytes: Map<S
         return incoming.distinctBy { it.id }.mapNotNull { photo ->
             if (mode == RestoreMode.MERGE && photo.id in knownIds) return@mapNotNull null
             val name = photo.fileName
+            // null denotes legacy JSON; even an empty ZIP photo map must satisfy every inserted row.
+            if (bytes != null && bytes[name].let { it == null || it.isEmpty() }) abort(InvalidReason.MISSING_PHOTO)
             var file = target(name)
             if (name in reserved || (mode == RestoreMode.MERGE && file.exists())) {
                 val ext = file.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,16}")) }
@@ -45,7 +49,7 @@ internal class PhotoRestore(private val filesDir: File, private val bytes: Map<S
                 } while (file.name in reserved || file.exists())
             }
             if (mode != RestoreMode.EXACT) reserved += file.name
-            bytes[name]?.let { data ->
+            bytes?.get(name)?.let { data ->
                 if (file !in pending) {
                     pending[file] = File(staging(), "new-${pending.size}").apply { writeBytes(data) }
                 }

@@ -73,6 +73,21 @@ class RestoreFilesTest {
         startedAt = now, stagedPayloadPath = file.absolutePath,
     )
 
+    @Test fun startupCancelsManualAndDisabledJobsAndOnlyKeepsAutomaticPlaintext() = runTest {
+        val active = BackupProfile(id = "active", name = "test", serverUrl = "https://example.org", username = "user", createdAt = now)
+        val profiles = listOf(active, active.copy(id = "disabled", enabled = false),
+            active.copy(id = "manual", frequency = BackupFrequency.MANUAL))
+        val jobs = profiles.map { profile ->
+            job(temp.newFile("payload-${profile.id}.bin")).copy(id = profile.id, profileId = profile.id)
+        }
+        val saved = mutableListOf<BackupJob>()
+        val resumed = cleanOrphanStaging(temp.root, jobs, profiles, now) { saved += it }
+        assertThat(resumed).containsExactly("active")
+        assertThat(saved.map { it.id }).containsExactly("manual", "disabled")
+        assertThat(saved.all { it.phase == BackupJobPhase.CANCELED && it.stagedPayloadPath == null && it.finishedAt == now }).isTrue()
+        assertThat(temp.root.list()!!.toList()).containsExactly("payload-active.bin")
+    }
+
     @Test fun startupKeepsOnlyResumablePlaintext() {
         val plain = temp.newFile("payload-test.bin")
         val legacy = temp.newFile("payload-test.enc.bin")

@@ -116,4 +116,6 @@
     <string name="qr_unit_month">months</string>
     <string name="qr_unit_year">years</string>
     <string name="report_missing_rate">* Missing exchange rate. Affected totals and averages are unavailable.</string>
+    <string name="share_qr_invalid">Check the name, amount, text length and number of child subscriptions, or turn off the QR code.</string>
+    <string name="share_qr_too_large">Too much data for a QR code. Shorten the text or turn off the QR code.</string>
 </resources>

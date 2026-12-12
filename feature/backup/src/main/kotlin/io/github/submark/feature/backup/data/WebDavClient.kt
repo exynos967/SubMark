@@ -4,6 +4,7 @@ import io.github.submark.core.data.network.HostRules
 import android.util.Xml
 import io.github.submark.core.model.BackupProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -29,6 +30,7 @@ sealed interface WebDavError {
     data class Http(val code: Int, val message: String) : WebDavError
     /** PROPFIND body was not a parseable multistatus document. */
     data object MalformedResponse : WebDavError
+    data object PayloadTooLarge : WebDavError
     data class Io(val message: String?) : WebDavError
     /** Operation interrupted (cancel). */
     data object Canceled : WebDavError
@@ -99,6 +101,8 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
             }
         } catch (e: WebDavException) {
             throw e
+        } catch (e: PayloadTooLargeException) {
+            throw WebDavException(WebDavError.PayloadTooLarge)
         } catch (e: InterruptedIOException) {
             Thread.currentThread().interrupt()
             throw WebDavException(WebDavError.Canceled)
@@ -114,7 +118,7 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
                 b.url(url).method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType)).header("Depth", depth.toString()).build()
             }) { resp ->
                 val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-                val entries = parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT), url)
+                val entries = parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT).readBytes().inputStream(), url)
                 val self = entries.firstOrNull { it.name.isEmpty() }
                 (self != null) to (self?.size)
             }
@@ -127,7 +131,7 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
                 b.url(collection).method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType)).header("Depth", "1").build()
             }) { resp ->
                 val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-                parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT), collection).filter { it.name.isNotEmpty() }
+                parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT).readBytes().inputStream(), collection).filter { it.name.isNotEmpty() }
             }
         }
 
@@ -222,18 +226,23 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
         ) return results
         if (!step(TestStep.CREATE_DIRECTORY) { ensureCollections(profile, password) }) return results
         val probe = root.newBuilder().addPathSegment(".submark-probe-${System.currentTimeMillis()}").build()
-        val probeFile = File.createTempFile("submark-probe", ".tmp").apply { writeText("submark-probe") }
+        val text = "submark-probe"
+        var uploaded = false
         try {
-            if (!step(TestStep.WRITE_PROBE) { put(profile, password, probe, probeFile, "text/plain") }) return results
-            val probeBack = File.createTempFile("submark-probe-dl", ".tmp")
-            try {
-                if (!step(TestStep.VERIFY_PROBE) { get(profile, password, probe, probeBack) }) return results
-            } finally {
-                probeBack.delete()
+            step(TestStep.WRITE_PROBE) {
+                withContext(Dispatchers.IO) {
+                    execute(profile, password, { b ->
+                        b.url(probe).put(text.toRequestBody("text/plain".toMediaType())).build()
+                    }) { uploaded = true }
+                }
             }
-            step(TestStep.DELETE_PROBE) { delete(profile, password, probe) }
+            if (uploaded) step(TestStep.VERIFY_PROBE) {
+                if (getText(profile, password, probe) != text) throw WebDavException(WebDavError.MalformedResponse)
+            }
         } finally {
-            probeFile.delete()
+            if (uploaded) withContext(NonCancellable) {
+                step(TestStep.DELETE_PROBE) { delete(profile, password, probe) }
+            }
         }
         return results
     }

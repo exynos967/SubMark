@@ -15,8 +15,19 @@ import java.time.LocalDate
 
 class QrPayloadCodecTest {
 
+    private fun encode(payload: QrPayloadCodec.Payload) =
+        (QrPayloadCodec.encode(payload) as QrPayloadCodec.EncodeResult.Success).content
+
+    // Bypass the local encoder to simulate invalid data received from another device.
+    private fun externalLink(payload: QrPayloadCodec.Payload): String {
+        val raw = kotlinx.serialization.json.Json.encodeToString(QrPayloadCodec.Payload.serializer(), payload)
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out).use { it.write(raw.encodeToByteArray()) }
+        return "submark://import?v=1&d=" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
+    }
+
     @Test fun strictUriRejectsLookalikeAuthoritiesPathsAndDuplicateFields() {
-        val link = QrPayloadCodec.encode(QrPayloadCodec.Payload(name = "Test"))
+        val link = encode(QrPayloadCodec.Payload(name = "Test"))
         for (host in listOf("import.evil", "import/path", "other@import", "import:80")) {
             assertThat(QrPayloadCodec.decode(link.replace("import", host))).isEqualTo(QrPayloadCodec.DecodeResult.NotSubMark)
         }
@@ -28,14 +39,23 @@ class QrPayloadCodecTest {
         val item = QrPayloadCodec.Payload(name = "Test")
         for (bad in listOf("1e100000", "-1", "1.123456789", "1234567890123456")) {
             val payload = item.copy(price = bad)
-            assertThat(QrPayloadCodec.decode(QrPayloadCodec.encode(payload))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
+            assertThat(QrPayloadCodec.encode(payload)).isEqualTo(QrPayloadCodec.EncodeResult.InvalidFields)
+            assertThat(QrPayloadCodec.decode(externalLink(payload))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
             assertThat(QrPayloadCodec.toPrefill(payload).price).isNull()
         }
         for (bad in listOf(item.copy(name = "a".repeat(201)), item.copy(notes = "x".repeat(4097)),
+            item.copy(description = "x".repeat(2049)),
             item.copy(children = List(51) { item }), item.copy(children = listOf(item.copy(price = "-1"))),
             item.copy(children = listOf(item.copy(children = listOf(item)))))) {
-            assertThat(QrPayloadCodec.decode(QrPayloadCodec.encode(bad))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
+            assertThat(QrPayloadCodec.encode(bad)).isEqualTo(QrPayloadCodec.EncodeResult.InvalidFields)
+            assertThat(QrPayloadCodec.decode(externalLink(bad))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
         }
+    }
+
+    @Test fun combinedPayloadCannotExceedReceiverLimit() {
+        val item = QrPayloadCodec.Payload(name = "X", notes = "文".repeat(4096))
+        assertThat(QrPayloadCodec.encode(item.copy(children = List(25) { item })))
+            .isEqualTo(QrPayloadCodec.EncodeResult.TooLarge)
     }
 
     private val now: Instant = Instant.parse("2026-01-01T00:00:00Z")
@@ -79,7 +99,7 @@ class QrPayloadCodecTest {
             description = "Split with roommates",
             includePrivate = true,
         )
-        val encoded = QrPayloadCodec.encode(payload)
+        val encoded = encode(payload)
         assertThat(encoded).startsWith("submark://import?v=1&d=")
 
         val decoded = QrPayloadCodec.decode(encoded)
@@ -110,7 +130,7 @@ class QrPayloadCodecTest {
         )
         assertThat(payload.website).isNull()
         assertThat(payload.notes).isNull()
-        val roundTrip = (QrPayloadCodec.decode(QrPayloadCodec.encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
+        val roundTrip = (QrPayloadCodec.decode(encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
         assertThat(roundTrip.website).isNull()
         assertThat(roundTrip.notes).isNull()
         assertThat(roundTrip.sharer).isEqualTo("Alice")
@@ -128,7 +148,7 @@ class QrPayloadCodecTest {
             children = listOf(child),
             childCategories = mapOf("child-1" to category),
         )
-        val roundTrip = (QrPayloadCodec.decode(QrPayloadCodec.encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
+        val roundTrip = (QrPayloadCodec.decode(encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
         assertThat(roundTrip.children).hasSize(1)
         assertThat(roundTrip.children.first().name).isEqualTo("iCloud+")
         assertThat(roundTrip.children.first().category).isEqualTo("VIDEO")
@@ -143,7 +163,7 @@ class QrPayloadCodecTest {
             description = "",
             includePrivate = true,
         )
-        val roundTrip = (QrPayloadCodec.decode(QrPayloadCodec.encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
+        val roundTrip = (QrPayloadCodec.decode(encode(payload)) as QrPayloadCodec.DecodeResult.Success).payload
         assertThat(roundTrip.cycle).isEqualTo(BillingCycle.CUSTOM)
         assertThat(roundTrip.cycleCount).isEqualTo(45)
         assertThat(roundTrip.cycleUnit).isEqualTo(CycleUnit.DAY)
@@ -179,10 +199,8 @@ class QrPayloadCodecTest {
     @Test
     fun `decode rejects payload whose embedded version differs`() {
         val payload = QrPayloadCodec.Payload(v = 2, name = "X")
-        val encoded = QrPayloadCodec.encode(payload) // encodes v=2 into the URL too
-        // Rewrite the URL version so only the embedded one mismatches is not possible; but a
-        // mismatch between URL v and JSON v should be treated as unsupported either way.
-        val result = QrPayloadCodec.decode(encoded)
+        assertThat(QrPayloadCodec.encode(payload)).isEqualTo(QrPayloadCodec.EncodeResult.InvalidFields)
+        val result = QrPayloadCodec.decode(externalLink(payload))
         assertThat(result).isEqualTo(QrPayloadCodec.DecodeResult.UnsupportedVersion)
     }
 
@@ -224,7 +242,7 @@ class QrPayloadCodecTest {
     @Test
     fun `whitespace around the code is tolerated`() {
         val payload = QrPayloadCodec.fromSubscription(subscription(), category, "", "", true)
-        val encoded = "  \n" + QrPayloadCodec.encode(payload) + "\t "
+        val encoded = "  \n" + encode(payload) + "\t "
         assertThat(QrPayloadCodec.decode(encoded)).isInstanceOf(QrPayloadCodec.DecodeResult.Success::class.java)
     }
 }
