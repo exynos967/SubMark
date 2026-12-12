@@ -103,18 +103,17 @@ class BackupRunner @Inject constructor(
     suspend fun runBackup(profile: BackupProfile, jobId: String? = null): Outcome {
         if (!flight.tryLock()) return Outcome.Busy
         try {
+            val interrupted = jobId?.let { id ->
+                dao.getUnfinishedJobs().firstOrNull { it.id == id && it.profileId == profile.id && it.kind == BackupJobKind.BACKUP }
+                    ?: return Outcome.Failed(null, BackupFailure.StagedMissing)
+            }
+            var job = prepareBackupJob(profile, interrupted, time.now(), dao::upsertJob)
+                ?: return Outcome.Failed(interrupted, BackupFailure.StagedMissing)
             val password = secrets.get(SecretKeys.webDavPassword(profile.id))
                 ?: return finishWithoutJob(profile, BackupFailure.MissingPassword)
             val (root, rootError) = dav.rootUrl(profile)
             if (root == null) return finishWithoutJob(profile, BackupFailure.Dav(rootError!!))
 
-            val interrupted = jobId?.let { id ->
-                dao.getUnfinishedJobs().firstOrNull { it.id == id && it.profileId == profile.id && it.kind == BackupJobKind.BACKUP }
-            }
-            var job = interrupted?.let { migrateLegacyPayload(it, time.now(), dao::upsertJob) } ?: BackupJob(
-                id = newId(), profileId = profile.id, kind = BackupJobKind.BACKUP,
-                phase = BackupJobPhase.PREPARING, startedAt = time.now(),
-            )
             dao.upsertJob(job)
 
             suspend fun phase(p: BackupJobPhase, block: suspend () -> Unit) {
@@ -431,7 +430,7 @@ class BackupRunner @Inject constructor(
         }
     }
 
-    /** Resumes an interrupted staged job for [profile] if one exists; otherwise runs fresh. */
+    /** Only callers that checked scheduling or an explicit user action may start fresh. */
     suspend fun resumeIfInterrupted(profile: BackupProfile, jobId: String? = null): Outcome? {
         val job = dao.getUnfinishedJobs().firstOrNull {
             it.profileId == profile.id && it.kind == BackupJobKind.BACKUP && (jobId == null || it.id == jobId) &&
@@ -472,6 +471,19 @@ class BackupRunner @Inject constructor(
 
         fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     }
+}
+
+internal suspend fun prepareBackupJob(
+    profile: BackupProfile,
+    interrupted: BackupJob?,
+    now: Instant,
+    save: suspend (BackupJob) -> Unit,
+): BackupJob? {
+    if (interrupted != null) return migrateLegacyPayload(interrupted, now, save)
+    return BackupJob(
+        id = newId(), profileId = profile.id, kind = BackupJobKind.BACKUP,
+        phase = BackupJobPhase.PREPARING, startedAt = now,
+    )
 }
 
 /** Older versions persisted the encrypted upload path. Only plaintext can enter the pipeline. */

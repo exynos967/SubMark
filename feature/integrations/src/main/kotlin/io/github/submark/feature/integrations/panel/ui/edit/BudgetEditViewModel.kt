@@ -136,6 +136,8 @@ class BudgetEditViewModel @Inject constructor(
                 _events.send(BudgetEditEvent.TestSuccess)
             } catch (e: PanelFetchException) {
                 _events.send(BudgetEditEvent.Message(e.reason))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _events.send(BudgetEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {

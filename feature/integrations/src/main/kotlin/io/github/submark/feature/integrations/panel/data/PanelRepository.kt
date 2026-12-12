@@ -103,7 +103,7 @@ class PanelRepository @Inject constructor(
             snapshotJson = existing?.snapshotJson,
             createdAt = existing?.createdAt ?: now,
         )
-        apiBudgetDao.upsert(config)
+        if (existing == null) apiBudgetDao.upsert(config) else check(apiBudgetDao.update(config) == 1)
         if (form.apiKey.isNotBlank()) secretStore.put(SecretKeys.apiBudget(config.id), form.apiKey.trim())
         return config
     }
@@ -137,7 +137,7 @@ class PanelRepository @Inject constructor(
             sortOrder = existing?.sortOrder ?: 0,
             createdAt = existing?.createdAt ?: now,
         )
-        serviceDao.upsert(connection)
+        if (existing == null) serviceDao.upsert(connection) else check(serviceDao.update(connection) == 1)
         if (!form.password.isNullOrBlank()) secretStore.put(SecretKeys.servicePassword(connection.id), form.password.trim())
         if (!form.apiKey.isNullOrBlank()) secretStore.put(SecretKeys.serviceApiKey(connection.id), form.apiKey.trim())
         // Password/auth cleared explicitly are removed when the other auth mode is used.
@@ -153,12 +153,12 @@ class PanelRepository @Inject constructor(
 
     suspend fun setBudgetEnabled(id: String, enabled: Boolean) {
         val config = apiBudgetDao.get(id) ?: return
-        apiBudgetDao.upsert(config.copy(enabled = enabled))
+        apiBudgetDao.update(config.copy(enabled = enabled))
     }
 
     suspend fun setServiceEnabled(id: String, enabled: Boolean) {
         val connection = serviceDao.get(id) ?: return
-        serviceDao.upsert(connection.copy(enabled = enabled))
+        serviceDao.update(connection.copy(enabled = enabled))
     }
 
     /** Fetches the provider payload for [config] and persists the snapshot (or the error). */
@@ -171,7 +171,7 @@ class PanelRepository @Inject constructor(
         }
         return try {
             val snapshot = fetchBudgetSnapshot(config, key)
-            apiBudgetDao.upsert(config.copy(
+            apiBudgetDao.update(config.copy(
                 snapshotJson = SnapshotCodec.encodeBudget(snapshot),
                 lastUpdatedAt = snapshot.fetchedAt,
                 lastError = null,
@@ -180,6 +180,8 @@ class PanelRepository @Inject constructor(
         } catch (e: PanelFetchException) {
             recordBudgetError(config, e)
             Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val err = PanelFetchException(PanelErrorReason.UNKNOWN, e.message, e)
             recordBudgetError(config, err)
@@ -228,7 +230,7 @@ class PanelRepository @Inject constructor(
     suspend fun refreshService(connection: ServiceConnection): Result<ServiceSnapshot> {
         return try {
             val snapshot = fetchServiceSnapshot(connection)
-            serviceDao.upsert(connection.copy(
+            serviceDao.update(connection.copy(
                 snapshotJson = when (snapshot) {
                     is ClashSnapshot -> SnapshotCodec.encodeClash(snapshot)
                     is EmbySnapshot -> SnapshotCodec.encodeEmby(snapshot)
@@ -243,6 +245,8 @@ class PanelRepository @Inject constructor(
         } catch (e: PanelFetchException) {
             recordServiceError(connection, e)
             Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val err = PanelFetchException(PanelErrorReason.UNKNOWN, e.message, e)
             recordServiceError(connection, err)
@@ -293,11 +297,11 @@ class PanelRepository @Inject constructor(
     }
 
     private suspend fun recordBudgetError(config: ApiBudgetConfig, e: PanelFetchException) {
-        apiBudgetDao.upsert(config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
+        apiBudgetDao.update(config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
     }
 
     private suspend fun recordServiceError(connection: ServiceConnection, e: PanelFetchException) {
-        serviceDao.upsert(connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
+        serviceDao.update(connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
     }
 
     companion object {

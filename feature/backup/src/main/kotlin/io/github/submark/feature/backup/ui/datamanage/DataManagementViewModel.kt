@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.submark.core.data.backup.DataResetService
 import io.github.submark.core.data.backup.ExportService
+import io.github.submark.core.data.backup.RESTORE_STAGING_DIR
 import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
@@ -145,7 +146,7 @@ class DataManagementViewModel @Inject constructor(
         val doc = pendingDocument ?: return
         _ephemeral.value = _ephemeral.value.copy(importing = false, busy = true)
         viewModelScope.launch {
-            when (val imported = ExportImport.restore(doc, mode, photosDir(), export::import)) {
+            when (val imported = export.import(doc.bundle, mode, doc.photos)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
                     snack(importErrorText(imported.error))
@@ -207,12 +208,7 @@ class DataManagementViewModel @Inject constructor(
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
             val cleared = reset.clearAll().isSuccess && withContext(Dispatchers.IO) {
-                try {
-                    val staging = File(context.filesDir, io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR)
-                    listOf(photosDir(), iconsDir(), staging).map { it.deleteRecursively() }.all { it }
-                } catch (_: SecurityException) {
-                    false
-                }
+                clearBackupFiles(context.filesDir)
             }
             _ephemeral.value = _ephemeral.value.copy(busy = false)
             snack(UiText.res(if (cleared) R.string.backup_clear_all_done else R.string.backup_clear_all_failed))
@@ -220,9 +216,21 @@ class DataManagementViewModel @Inject constructor(
     }
 
     private fun photosDir(): File = File(context.filesDir, "photos")
-    private fun iconsDir(): File = File(context.filesDir, io.github.submark.core.ui.icon.ICON_DIR)
 
     private fun snack(text: UiText) {
         viewModelScope.launch { snackbar.send(SnackbarMessage(text)) }
     }
+}
+
+internal fun clearBackupFiles(filesDir: File): Boolean = try {
+    val names = listOf(
+        "photos", io.github.submark.core.ui.icon.ICON_DIR,
+        io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR, RESTORE_STAGING_DIR,
+    )
+    names.map { name ->
+        val dir = File(filesDir, name)
+        if (java.nio.file.Files.isSymbolicLink(dir.toPath())) dir.delete() else dir.deleteRecursively()
+    }.all { it }
+} catch (_: SecurityException) {
+    false
 }

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import androidx.room.Upsert
 import io.github.submark.core.model.ApiBudgetConfig
 import io.github.submark.core.model.IconRepository
@@ -74,6 +75,8 @@ interface IconRepositoryDao : BaseDao<IconRepository> {
 
 @Dao
 interface ApiBudgetDao : BaseDao<ApiBudgetConfig> {
+    @Update suspend fun update(item: ApiBudgetConfig): Int
+
     @Query("SELECT * FROM api_budget_configs ORDER BY createdAt")
     fun observeAll(): Flow<List<ApiBudgetConfig>>
 
@@ -89,6 +92,8 @@ interface ApiBudgetDao : BaseDao<ApiBudgetConfig> {
 
 @Dao
 interface ServiceConnectionDao : BaseDao<ServiceConnection> {
+    @Update suspend fun update(item: ServiceConnection): Int
+
     @Query("SELECT * FROM service_connections ORDER BY sortOrder, createdAt")
     fun observeAll(): Flow<List<ServiceConnection>>
 

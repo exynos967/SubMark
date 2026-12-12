@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.submark.core.data.backup.safePhotoFile
+import io.github.submark.core.data.repository.SubscriptionExtrasRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -14,7 +15,10 @@ import javax.inject.Singleton
 
 /** Subscription photo files in `filesDir/photos/`; database rows go through `SubscriptionExtrasRepository`. */
 @Singleton
-class PhotoStorage @Inject constructor(@ApplicationContext private val context: Context) {
+class PhotoStorage @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val extras: SubscriptionExtrasRepository,
+) {
 
     private val dir: File get() = File(context.filesDir, PHOTO_DIR)
 
@@ -38,7 +42,7 @@ class PhotoStorage @Inject constructor(@ApplicationContext private val context: 
     }
 
     suspend fun delete(fileNames: Collection<String>) = withContext(Dispatchers.IO) {
-        fileNames.forEach { file(it)?.delete() }
+        extras.deleteUnreferencedPhotos(fileNames) { file(it)?.delete() }
     }
 
     companion object {

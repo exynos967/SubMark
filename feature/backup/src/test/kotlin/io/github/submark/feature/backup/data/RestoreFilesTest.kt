@@ -2,15 +2,16 @@ package io.github.submark.feature.backup.data
 
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.data.backup.safePhotoFile
-import io.github.submark.core.data.result.DataError
-import io.github.submark.core.data.result.DataResult
+import io.github.submark.core.data.backup.RESTORE_STAGING_DIR
+import io.github.submark.core.model.BackupFrequency
 import io.github.submark.core.model.BackupJob
 import io.github.submark.core.model.BackupJobKind
 import io.github.submark.core.model.BackupJobPhase
+import io.github.submark.core.model.BackupProfile
 import io.github.submark.core.model.ExportBundle
-import io.github.submark.core.model.ImportResult
-import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SubscriptionPhoto
+import io.github.submark.feature.backup.ui.datamanage.clearBackupFiles
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +23,6 @@ import java.time.Instant
 class RestoreFilesTest {
     @get:Rule val temp = TemporaryFolder()
     private val now = Instant.EPOCH
-    private val success = DataResult.Success(ImportResult(emptyMap()))
 
     private fun document(vararg names: String): ExportImport.Outcome {
         val photos = names.map { SubscriptionPhoto(subscriptionId = "sub", fileName = it, createdAt = now) }
@@ -32,59 +32,27 @@ class RestoreFilesTest {
         )
     }
 
-    @Test fun failedDatabaseImportLeavesPhotosAloneAndCleansStage() = runTest {
-        val dir = temp.newFolder("photos")
-        val local = File(dir, "a").apply { writeText("original") }
-        val failure = DataResult.Failure(DataError.Stale)
-        val result = ExportImport.restore(document("a", "b"), RestoreMode.EXACT, dir) { _, _ ->
-            assertThat(local.readText()).isEqualTo("original")
-            assertThat(File(dir, "b").exists()).isFalse()
-            failure
+    @Test fun clearRemovesAbandonedStagingAndRefusesToFollowPhotoRootLink() {
+        val outside = temp.newFolder("outside")
+        val privateFile = File(outside, "private").apply { writeText("keep") }
+        val files = temp.newFolder("files")
+        val stage = File(files, RESTORE_STAGING_DIR).apply { mkdir() }
+        File(stage, "leftover").writeText("old")
+        val dir = File(files, "photos")
+        try {
+            Files.createSymbolicLink(dir.toPath(), outside.toPath())
+        } catch (e: java.nio.file.FileSystemException) {
+            org.junit.Assume.assumeNoException(e)
         }
-        assertThat(result).isEqualTo(failure)
-        assertThat(local.readText()).isEqualTo("original")
-        assertThat(dir.list()!!.toList()).containsExactly("a")
-        assertThat(temp.root.list()!!.toList()).containsExactly("photos")
+        assertThat(safePhotoFile(dir, "private")).isNull()
+        assertThat(ExportImport.hasPhotos(document("private").bundle, dir)).isFalse()
+        assertThat(clearBackupFiles(files)).isTrue()
+        assertThat(stage.exists()).isFalse()
+        assertThat(privateFile.readText()).isEqualTo("keep")
     }
 
-    @Test fun mergeKeepsExistingFilesAndReplacementPublishesOnlyAfterSuccess() = runTest {
+    @Test fun unsafeNamesNeverResolve() {
         val dir = temp.newFolder("photos")
-        val local = File(dir, "a").apply { writeText("original") }
-        val doc = document("a", "b")
-        assertThat(ExportImport.restore(doc, RestoreMode.MERGE, dir) { _, _ -> success }).isEqualTo(success)
-        assertThat(local.readText()).isEqualTo("original")
-        assertThat(File(dir, "b").readText()).isEqualTo("new")
-        assertThat(ExportImport.restore(doc, RestoreMode.REPLACE_MATCHING, dir) { _, _ ->
-            assertThat(local.readText()).isEqualTo("original")
-            success
-        }).isEqualTo(success)
-        assertThat(local.readText()).isEqualTo("new")
-    }
-
-    @Test fun lateConflictRollsBackReplacementsAndNewFiles() = runTest {
-        val dir = temp.newFolder("photos")
-        val local = File(dir, "a").apply { writeText("original") }
-        val result = ExportImport.restore(document("a", "b", "c"), RestoreMode.EXACT, dir) { _, _ ->
-            File(dir, "c").mkdir()
-            success
-        }
-        assertThat(result.errorOrNull()).isInstanceOf(DataError.Storage::class.java)
-        assertThat(local.readText()).isEqualTo("original")
-        assertThat(File(dir, "b").exists()).isFalse()
-        assertThat(temp.root.list()!!.toList()).containsExactly("photos")
-    }
-
-    @Test fun unsafeTargetFailsBeforeDatabaseImport() = runTest {
-        val dir = temp.newFolder("photos")
-        val outside = temp.newFile("outside").apply { writeText("keep") }
-        var called = false
-        val result = ExportImport.restore(document("../outside"), RestoreMode.EXACT, dir) { _, _ ->
-            called = true
-            success
-        }
-        assertThat(called).isFalse()
-        assertThat(result.isSuccess).isFalse()
-        assertThat(outside.readText()).isEqualTo("keep")
         assertThat(safePhotoFile(dir, "../outside")).isNull()
     }
 
@@ -115,12 +83,26 @@ class RestoreFilesTest {
         assertThat(migrateLegacyPayload(resumed, now) { error("already migrated") }).isEqualTo(job(plain))
     }
 
-    @Test fun missingPlaintextRetiresJobAndRequestsFreshExport() = runTest {
-        val cipher = temp.newFile("payload-test.enc.bin")
-        val saved = mutableListOf<BackupJob>()
-        assertThat(migrateLegacyPayload(job(cipher), now) { saved += it }).isNull()
-        assertThat(saved.single().phase).isEqualTo(BackupJobPhase.FAILED)
-        assertThat(saved.single().stagedPayloadPath).isNull()
-        assertThat(cipher.exists()).isFalse()
+    @Test fun missingPlaintextNeverCreatesFreshJobForDisabledOrManualProfiles() = runTest {
+        val disabled = BackupProfile(
+            id = "profile", name = "test", serverUrl = "https://example.org", username = "user",
+            enabled = false, createdAt = now,
+        )
+        for (profile in listOf(disabled, disabled.copy(enabled = true, frequency = BackupFrequency.MANUAL))) {
+            val cipher = temp.newFile("payload-test.enc.bin")
+            val saved = mutableListOf<BackupJob>()
+            val next = prepareBackupJob(profile, job(cipher), now) { saved += it }
+            assertThat(next).isNull()
+            assertThat(saved.single().phase).isEqualTo(BackupJobPhase.FAILED)
+            assertThat(saved.single().stagedPayloadPath).isNull()
+            assertThat(cipher.exists()).isFalse()
+            val explicit = prepareBackupJob(profile, null, now) { error("unexpected migration") }
+            assertThat(explicit!!.phase).isEqualTo(BackupJobPhase.PREPARING)
+        }
+    }
+
+    @Test fun startupDoesNotSwallowCancellation() = runTest {
+        val cancel = CancellationException("stop")
+        assertThat(runCatching { attemptStartup { throw cancel } }.exceptionOrNull()).isSameInstanceAs(cancel)
     }
 }

@@ -60,8 +60,12 @@ class RestoreSafetyTest {
         assertThat(h.secrets.values.keys).containsExactlyElementsIn(keys)
         assertThat(h.db.apiBudgetDao().get("b")).isEqualTo(budget)
         h.export.import(changed, RestoreMode.REPLACE_MATCHING).orFail()
-        assertThat(h.db.apiBudgetDao().get("b")!!.enabled).isFalse()
-        val restored = h.db.serviceConnectionDao().get("s")!!
+        assertThat(h.db.apiBudgetDao().get("b")).isNull()
+        assertThat(h.db.apiBudgetDao().getAll().single().enabled).isFalse()
+        val restored = h.db.serviceConnectionDao().getAll().single()
+        assertThat(restored.id).isNotEqualTo("s")
+        assertThat(h.db.serviceConnectionDao().update(service)).isEqualTo(0)
+        assertThat(h.db.apiBudgetDao().update(budget)).isEqualTo(0)
         assertThat(restored.enabled || restored.autoRefresh).isFalse()
         assertThat(h.secrets.values).isEmpty()
     }
@@ -75,15 +79,71 @@ class RestoreSafetyTest {
         assertThat(h.secrets.values.keys).containsExactlyElementsIn(keys)
         assertThat(h.db.apiBudgetDao().get("b")!!.enabled).isTrue()
         assertThat(h.db.serviceConnectionDao().get("s")!!.autoRefresh).isTrue()
-        assertThat(h.db.serviceConnectionDao().get("new")!!.enabled).isFalse()
+        assertThat(h.db.serviceConnectionDao().get("new")).isNull()
+        assertThat(h.db.serviceConnectionDao().getAll().single { it.id != "s" }.enabled).isFalse()
         val changed = same.copy(
             apiBudgetConfigs = listOf(budget.copy(baseUrl = "https://example.org/api")),
             serviceConnections = listOf(service.copy(url = "http://example.org:8080")),
         )
         h.export.import(changed, RestoreMode.EXACT).orFail()
         assertThat(h.secrets.values).isEmpty()
-        assertThat(h.db.apiBudgetDao().get("b")!!.enabled).isFalse()
-        assertThat(h.db.serviceConnectionDao().get("s")!!.autoRefresh).isFalse()
+        assertThat(h.db.apiBudgetDao().getAll().single().enabled).isFalse()
+        assertThat(h.db.serviceConnectionDao().getAll().single().autoRefresh).isFalse()
+    }
+
+    @Test fun cleanupFailureAndRetryCannotReattachOldSecrets() = runTest {
+        val changed = bundle.copy(
+            apiBudgetConfigs = listOf(budget.copy(userId = "new")),
+            serviceConnections = listOf(service.copy(username = "new")),
+        )
+        h.secrets.removeFailure = IOException("locked")
+        assertThat(h.export.import(changed, RestoreMode.REPLACE_MATCHING).errorOrNull()).isEqualTo(DataError.Storage("locked"))
+        assertIsolated()
+        h.secrets.removeFailure = null
+        h.export.import(changed, RestoreMode.REPLACE_MATCHING).orFail()
+        assertThat(h.secrets.values.keys).containsExactlyElementsIn(keys)
+        assertIsolated()
+    }
+
+    private suspend fun assertIsolated() {
+        val cfg = h.db.apiBudgetDao().getAll().single()
+        assertThat(cfg.id).isNotEqualTo("b")
+        assertThat(h.secrets.get(SecretKeys.apiBudget(cfg.id))).isNull()
+        val rows = h.db.serviceConnectionDao().getAll()
+        assertThat(rows).isNotEmpty()
+        for (row in rows) {
+            assertThat(row.id).isNotEqualTo("s")
+            assertThat(h.secrets.get(SecretKeys.servicePassword(row.id))).isNull()
+            assertThat(h.secrets.get(SecretKeys.serviceApiKey(row.id))).isNull()
+        }
+    }
+
+    @Test fun orphanedKeysAreNeverAdoptedInAnyMode() = runTest {
+        for (mode in RestoreMode.entries) {
+            h.db.apiBudgetDao().deleteAll()
+            h.db.serviceConnectionDao().deleteAll()
+            h.export.import(bundle.copy(apiBudgetConfigs = listOf(budget), serviceConnections = listOf(service)), mode).orFail()
+            assertIsolated()
+            assertThat(h.db.apiBudgetDao().getAll().single().enabled).isFalse()
+            assertThat(h.db.serviceConnectionDao().getAll().single().let { it.enabled || it.autoRefresh }).isFalse()
+        }
+    }
+
+    @Test fun accountWhitespaceIsEquivalentButSlashBeforeQueryIsSignificant() = runTest {
+        val cfg = budget.copy(baseUrl = "https://example.org/a/?q=1", userId = "42")
+        val svc = service.copy(url = "https://example.org/a/?q=1")
+        h.db.apiBudgetDao().upsert(cfg)
+        h.db.serviceConnectionDao().upsert(svc)
+        h.export.import(bundle.copy(
+            apiBudgetConfigs = listOf(cfg.copy(userId = " 42 ")), serviceConnections = listOf(svc.copy(username = " ")),
+        ), RestoreMode.EXACT).orFail()
+        assertThat(h.secrets.values.keys).containsExactlyElementsIn(keys)
+        val changed = "https://example.org/a?q=1"
+        h.export.import(bundle.copy(
+            apiBudgetConfigs = listOf(cfg.copy(baseUrl = changed)), serviceConnections = listOf(svc.copy(url = changed)),
+        ), RestoreMode.EXACT).orFail()
+        assertIsolated()
+        assertThat(h.secrets.values).isEmpty()
     }
 
     @Test fun mergeIgnoresCollisionsAndExactPurgesRemovedIds() = runTest {
@@ -119,7 +179,7 @@ class RestoreSafetyTest {
         h.export.import(bundle.copy(subscriptions = listOf(child)), RestoreMode.MERGE).orFail()
         for (row in listOf(
             child.copy(parentId = child.id), main.copy(parentId = child.id, bundleRole = BundleRole.CHILD),
-            child.copy(parentId = "missing"), third, main.copy(bundleRole = BundleRole.NONE), child.copy(bundleRole = BundleRole.NONE),
+            child.copy(parentId = null), child.copy(parentId = "missing"), third, main.copy(bundleRole = BundleRole.NONE), child.copy(bundleRole = BundleRole.NONE),
         )) {
             malformed(h.export.import(bundle.copy(subscriptions = listOf(row)), RestoreMode.REPLACE_MATCHING))
             assertThat(h.db.subscriptionDao().getAll()).containsExactly(main, child)
@@ -150,6 +210,33 @@ class RestoreSafetyTest {
             assertThat(result.counts["walletTransactions"]).isEqualTo(if (it == 0) 6 else 0)
             assertThat(h.db.walletDao().get(wallet.id)!!.balance).isEqualTo(19.toBigDecimal())
             assertThat(h.db.walletDao().get(other.id)!!.balance).isEqualTo(7.toBigDecimal())
+        }
+    }
+
+    @Test fun reversalPairIsNeutralAndCrossSnapshotReversalAppliesOnce() = runTest {
+        for (local in listOf(null, WalletTxnStatus.COMMITTED, WalletTxnStatus.REVERSED)) {
+            val wallet = Wallet(
+                name = "A", currencyCode = "USD", createdAt = now, updatedAt = now,
+                balance = (if (local == WalletTxnStatus.COMMITTED) 80 else 100).toBigDecimal(),
+            )
+            val original = WalletTransaction(
+                walletId = wallet.id, type = WalletTxnType.EXPENSE, status = WalletTxnStatus.REVERSED,
+                amount = 20.toBigDecimal(), signedDelta = (-20).toBigDecimal(), balanceAfter = 80.toBigDecimal(),
+                occurredAt = now, createdAt = now,
+            )
+            val refund = original.copy(
+                id = "refund-${wallet.id}", type = WalletTxnType.REFUND, status = WalletTxnStatus.COMMITTED,
+                reversesTransactionId = original.id, signedDelta = 20.toBigDecimal(), balanceAfter = 100.toBigDecimal(),
+            )
+            val dao = h.db.walletDao()
+            dao.upsert(wallet)
+            if (local != null) dao.upsertTransaction(original.copy(status = local))
+            repeat(2) {
+                h.export.import(bundle.copy(walletTransactions = listOf(refund, original)), RestoreMode.MERGE).orFail()
+                assertThat(dao.get(wallet.id)!!.balance).isEqualTo(100.toBigDecimal())
+                assertThat(dao.getTransaction(original.id)!!.status).isEqualTo(WalletTxnStatus.REVERSED)
+                assertThat(dao.countTransactions(wallet.id)).isEqualTo(2)
+            }
         }
     }
 

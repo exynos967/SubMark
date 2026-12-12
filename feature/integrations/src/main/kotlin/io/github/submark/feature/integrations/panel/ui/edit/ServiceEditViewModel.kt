@@ -135,6 +135,8 @@ class ServiceEditViewModel @Inject constructor(
                 _events.send(ServiceEditEvent.TestSuccess)
             } catch (e: PanelFetchException) {
                 _events.send(ServiceEditEvent.Message(e.reason))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {

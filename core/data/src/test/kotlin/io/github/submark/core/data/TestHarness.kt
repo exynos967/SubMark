@@ -9,6 +9,7 @@ import io.github.submark.core.data.change.SubscriptionChangeListener
 import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.network.AppInfo
 import io.github.submark.core.data.repository.CustomFieldRepository
+import io.github.submark.core.data.repository.SubscriptionExtrasRepository
 import io.github.submark.core.data.repository.TagRepository
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.TransactionRunner
@@ -63,10 +64,14 @@ class RecordingListener : SubscriptionChangeListener {
 
 class FakeSecrets : SecretStore {
     val values = mutableMapOf<String, String>()
+    var removeFailure: Exception? = null
     var clearFailure: Exception? = null
     override suspend fun get(key: String) = values[key]
     override suspend fun put(key: String, value: String) { values[key] = value }
-    override suspend fun remove(key: String) { values.remove(key) }
+    override suspend fun remove(key: String) {
+        removeFailure?.let { throw it }
+        values.remove(key)
+    }
     override suspend fun clear() {
         clearFailure?.let { throw it }
         values.clear()
@@ -87,6 +92,7 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
         db.currencyDao(), db.subscriptionDao(), db.paymentDao(), db.walletDao(), settings, emptyList(), time, tx,
     )
     private val ledger = WalletLedger(db.walletDao(), currencies, time)
+    val extras = SubscriptionExtrasRepository(db.subscriptionExtrasDao(), tx, notifier, time)
     val tags = TagRepository(db.tagDao(), tx, notifier, time)
     val customFields = CustomFieldRepository(db.customFieldDao(), tx, time)
     val wallets = WalletService(db.walletDao(), db.subscriptionDao(), ledger, currencies, tx, notifier, time)
@@ -102,7 +108,7 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
         db.categoryDao(), db.tagDao(), db.customFieldDao(), db.paymentMethodDao(), db.currencyDao(), db.walletDao(),
         db.subscriptionDao(), db.subscriptionExtrasDao(), db.paymentDao(), db.sharedDao(),
         db.priceMonitorDao(), db.popularRepositoryDao(), db.iconRepositoryDao(), db.apiBudgetDao(), db.serviceConnectionDao(),
-        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time, secrets,
+        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time, secrets, context,
     )
 
     fun close() = db.close()
