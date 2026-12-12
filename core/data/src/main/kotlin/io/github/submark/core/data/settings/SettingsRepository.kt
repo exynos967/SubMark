@@ -1,5 +1,7 @@
 package io.github.submark.core.data.settings
 
+import io.github.submark.core.data.time.TimeProvider
+import java.time.Duration
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -30,6 +32,7 @@ interface SettingsRepository {
 class DataStoreSettingsRepository @Inject constructor(
     private val dataStore: DataStore<AppSettings>,
     private val securityStore: DataStore<SecuritySettings?>,
+    private val time: TimeProvider,
 ) : SettingsRepository {
     private val migration = Mutex()
     private var initialized = false
@@ -38,9 +41,10 @@ class DataStoreSettingsRepository @Inject constructor(
         if (initialized) return@withLock
         val preferences = dataStore.data.first()
         val legacy = preferences.security
-        if (securityStore.data.first() == null) {
-            check(!preferences.securityMigrated)
-            securityStore.updateData { it ?: legacy.validated() }
+        val stored = securityStore.data.first()
+        if (stored == null) check(!preferences.securityMigrated)
+        if (stored == null || (stored.lockoutUntil != null && stored.lockoutStartedMs == null)) {
+            securityStore.updateData { (it ?: legacy).validated().withMonotonicPenalty(time) }
         }
         // Persist the independent copy before scrubbing legacy credentials.
         if (!preferences.securityMigrated || legacy != SecuritySettings()) {
@@ -67,6 +71,20 @@ class DataStoreSettingsRepository @Inject constructor(
     }
 }
 
+val PIN_PENALTY: Duration = Duration.ofSeconds(30)
+
+internal fun SecuritySettings.withMonotonicPenalty(time: TimeProvider): SecuritySettings {
+    val until = lockoutUntil ?: return this
+    if (lockoutStartedMs != null) return this
+    val now = time.now()
+    val remaining = Duration.between(now, until).coerceIn(Duration.ZERO, PIN_PENALTY)
+    if (remaining.isZero) return copy(lockoutUntil = null)
+    return copy(
+        lockoutUntil = now.plus(remaining),
+        lockoutStartedMs = time.elapsedRealtimeMs() - (PIN_PENALTY - remaining).toMillis(),
+    )
+}
+
 private fun SecuritySettings.validated(): SecuritySettings = apply {
     require(!recoveryRequired && failedAttempts >= 0)
     if (passcodeHash == null) require(passcodeSalt == null && !biometricEnabled)
@@ -83,7 +101,7 @@ object SecuritySerializer : Serializer<SecuritySettings?> {
     override suspend fun readFrom(input: InputStream): SecuritySettings {
         val text = input.readBytes().decodeToString(throwOnInvalidSequence = true)
         val fields = json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
-        require(fields.keys.containsAll(listOf("passcodeHash", "passcodeSalt", "biometricEnabled", "failedAttempts", "lockoutUntil", "lockoutStartedMs")))
+        require(fields.keys.containsAll(listOf("passcodeHash", "passcodeSalt", "biometricEnabled", "failedAttempts", "lockoutUntil")))
         return json.decodeFromString(SecuritySettings.serializer(), text).validated()
     }
 

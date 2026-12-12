@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.core.data.network.HostRules
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -46,6 +47,18 @@ data class ServiceEditUiState(
     val fieldError: ServiceFieldError? = null,
 ) {
     val isEdit: Boolean get() = id != null
+
+    internal fun edited(next: ServiceEditUiState): ServiceEditUiState {
+        val same = type == next.type && useApiKey == next.useApiKey && username.trim() == next.username.trim() &&
+            HostRules.target(url, type != ServiceType.CLASH) == HostRules.target(next.url, next.type != ServiceType.CLASH)
+        return if (same) next else next.copy(password = "", apiKey = "", hasStoredPassword = false, hasStoredApiKey = false)
+    }
+
+    internal val credentialsReady: Boolean get() = when {
+        type != ServiceType.EMBY -> true
+        useApiKey -> apiKey.isNotBlank() || hasStoredApiKey
+        else -> username.isNotBlank() && (password.isNotBlank() || hasStoredPassword)
+    }
 
     fun form(): ServiceConnectionForm = ServiceConnectionForm(
         id = id,
@@ -96,6 +109,7 @@ class ServiceEditViewModel @Inject constructor(
                     _events.send(ServiceEditEvent.Saved)
                     return@launch
                 }
+                val useKey = !repository.serviceApiKey(id).isNullOrBlank()
                 ServiceEditUiState(
                     loading = false,
                     id = connection.id,
@@ -105,9 +119,9 @@ class ServiceEditViewModel @Inject constructor(
                     username = connection.username.orEmpty(),
                     password = "",
                     apiKey = "",
-                    hasStoredPassword = !repository.servicePassword(id).isNullOrBlank(),
-                    useApiKey = !repository.serviceApiKey(id).isNullOrBlank(),
-                    hasStoredApiKey = !repository.serviceApiKey(id).isNullOrBlank(),
+                    hasStoredPassword = !useKey && !repository.servicePassword(id).isNullOrBlank(),
+                    useApiKey = useKey,
+                    hasStoredApiKey = useKey,
                     enabled = connection.enabled,
                     autoRefresh = connection.autoRefresh,
                     intervalMinutes = connection.refreshIntervalMinutes.toString(),
@@ -121,7 +135,8 @@ class ServiceEditViewModel @Inject constructor(
     }
 
     fun update(transform: (ServiceEditUiState) -> ServiceEditUiState) {
-        _state.value = transform(_state.value).copy(fieldError = null)
+        val current = _state.value
+        _state.value = current.edited(transform(current)).copy(fieldError = null)
     }
 
     fun testConnection() {
@@ -199,12 +214,8 @@ class ServiceEditViewModel @Inject constructor(
             ServiceType.CLASH -> s.url.trim()
             ServiceType.EMBY -> EmbyClient.normalizeBase(s.url)
         } ?: return ServiceFieldError.URL_INVALID
-        if (!io.github.submark.core.data.network.HostRules.allowed(normalized)) return ServiceFieldError.URL_INVALID
-        if (s.type == ServiceType.EMBY) {
-            val hasKey = s.apiKey.isNotBlank() || s.hasStoredApiKey
-            val hasLogin = (s.username.isNotBlank()) && (s.password.isNotBlank() || s.hasStoredPassword)
-            if ((s.useApiKey && !hasKey) || (!s.useApiKey && !hasLogin)) return ServiceFieldError.AUTH_REQUIRED
-        }
+        if (!HostRules.allowed(normalized)) return ServiceFieldError.URL_INVALID
+        if (!s.credentialsReady) return ServiceFieldError.AUTH_REQUIRED
         val interval = s.intervalMinutes.toIntOrNull()
         if (!forTest && s.autoRefresh && (interval == null || interval < PanelRepository.MIN_REFRESH_INTERVAL_MINUTES)) {
             return ServiceFieldError.INTERVAL_INVALID

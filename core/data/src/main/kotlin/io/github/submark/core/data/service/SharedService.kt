@@ -11,6 +11,8 @@ import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.SharedDao
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.domain.SplitCalculator
+import io.github.submark.core.model.BundleRole
+import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.MemberStatus
 import io.github.submark.core.model.SharedConfig
 import io.github.submark.core.model.SharedMember
@@ -60,6 +62,9 @@ class SharedService @Inject internal constructor(
 
     /** Turns sharing on with EQUAL split and a creator member named [creatorName] (the user). Idempotent. */
     suspend fun enable(subscriptionId: String, creatorName: String): DataResult<Unit> = mutate(subscriptionId) { sub ->
+        if (!sub.canManageSharing()) {
+            abort(if (sub.kind == SubscriptionKind.WISHLIST) InvalidReason.WISHLIST_NOT_ALLOWED else InvalidReason.INVALID_FIELD_VALUE)
+        }
         if (creatorName.isBlank()) abort(InvalidReason.BLANK_NAME)
         if (sharedDao.getConfig(sub.id) != null) return@mutate
         val now = time.now()
@@ -178,3 +183,7 @@ class SharedService @Inject internal constructor(
         val HUNDRED = BigDecimal(100)
     }
 }
+
+/** Existing splits can always be managed or disabled, even after reclassification. */
+fun Subscription.canManageSharing(): Boolean =
+    isShared || (kind != SubscriptionKind.WISHLIST && bundleRole != BundleRole.CHILD && parentId == null)

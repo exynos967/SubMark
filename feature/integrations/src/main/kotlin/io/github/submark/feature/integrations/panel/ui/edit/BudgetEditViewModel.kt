@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.core.data.network.HostRules
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -44,6 +45,14 @@ data class BudgetEditUiState(
     val fieldError: BudgetFieldError? = null,
 ) {
     val isEdit: Boolean get() = id != null
+
+    internal fun edited(next: BudgetEditUiState): BudgetEditUiState {
+        val same = serviceType == next.serviceType && userId.trim() == next.userId.trim() &&
+            HostRules.target(baseUrl) == HostRules.target(next.baseUrl)
+        return if (same) next else next.copy(apiKey = "", hasStoredKey = false)
+    }
+
+    internal val credentialsReady: Boolean get() = apiKey.isNotBlank() || hasStoredKey
 
     fun form(): ApiBudgetForm = ApiBudgetForm(
         id = id,
@@ -117,14 +126,13 @@ class BudgetEditViewModel @Inject constructor(
     }
 
     fun update(transform: (BudgetEditUiState) -> BudgetEditUiState) {
-        _state.value = transform(_state.value).copy(fieldError = null)
+        val current = _state.value
+        _state.value = current.edited(transform(current)).copy(fieldError = null)
     }
 
     fun testConnection() {
         val s = _state.value
-        val error = validate(s) ?: run {
-            if (s.apiKey.isBlank() && !s.hasStoredKey) BudgetFieldError.KEY_REQUIRED else null
-        }
+        val error = validate(s)
         if (error != null) {
             _state.value = s.copy(fieldError = error)
             return
@@ -195,16 +203,11 @@ class BudgetEditViewModel @Inject constructor(
 
     private fun validate(s: BudgetEditUiState): BudgetFieldError? = when {
         s.name.isBlank() -> BudgetFieldError.NAME_REQUIRED
-        !s.isEdit && s.apiKey.isBlank() -> BudgetFieldError.KEY_REQUIRED
+        !s.credentialsReady -> BudgetFieldError.KEY_REQUIRED
         s.serviceType == ApiServiceType.NEWAPI && s.baseUrl.isBlank() -> BudgetFieldError.BASE_URL_REQUIRED
-        s.serviceType == ApiServiceType.NEWAPI && !isValidHttpUrl(s.baseUrl) -> BudgetFieldError.BASE_URL_REQUIRED
-        s.serviceType != ApiServiceType.NEWAPI && s.baseUrl.isNotBlank() && !isValidHttpUrl(s.baseUrl) ->
-            BudgetFieldError.BASE_URL_REQUIRED
+        s.baseUrl.isNotBlank() && !HostRules.allowedBudgetBase(s.baseUrl) -> BudgetFieldError.BASE_URL_REQUIRED
         else -> null
     }
-
-    private fun isValidHttpUrl(url: String): Boolean =
-        io.github.submark.core.data.network.HostRules.allowed(url)
 
     companion object {
         val THRESHOLDS = listOf(50, 75, 90, 95)

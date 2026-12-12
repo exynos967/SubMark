@@ -14,6 +14,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 object HostRules {
     fun allowed(url: String) = check(url, true) == Verdict.Ok
 
+    fun allowedBudgetBase(url: String): Boolean {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return false
+        return check(parsed, true) == Verdict.Ok && parsed.username.isEmpty() && parsed.password.isEmpty() &&
+            parsed.query == null && parsed.fragment == null &&
+            runCatching { URI(url.trim()).rawUserInfo == null }.getOrDefault(false)
+    }
+
     fun redacted(url: String, hidePath: Boolean): String {
         val parsed = url.toHttpUrlOrNull() ?: return ""
         return parsed.newBuilder().username("").password("").query(null).fragment(null)

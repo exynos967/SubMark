@@ -285,8 +285,8 @@ private fun segmentLabel(segment: ListSegment): String = stringResource(
 
 @Composable
 private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionListActions) {
-    var sortOpen by remember { mutableStateOf(false) }
-    var moreOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
+    var moreOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
     SubMarkTopAppBar(
         title = stringResource(R.string.subscriptions_list_title),
         actions = {
@@ -299,7 +299,7 @@ private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionList
                 IconButton(onClick = { sortOpen = true }) {
                     Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = stringResource(R.string.subscriptions_list_sort))
                 }
-                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = sortOpen && !LocalAppLocked.current, onDismissRequest = { sortOpen = false }) {
                     SortField.entries.forEach { field ->
                         SortDirection.entries.forEach { direction ->
                             val selected = field == state.sortField && direction == state.sortDirection
@@ -326,7 +326,7 @@ private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionList
                 IconButton(onClick = { moreOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.subscriptions_list_more))
                 }
-                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = moreOpen && !LocalAppLocked.current, onDismissRequest = { moreOpen = false }) {
                     MenuEntry(R.string.subscriptions_list_manage_categories, Icons.Rounded.Category) {
                         moreOpen = false
                         actions.onNavigate(CategoryManagementRoute)
@@ -521,7 +521,8 @@ private fun FolderCard(entry: FolderEntry, state: SubscriptionListUiState, onCli
 
 @Composable
 private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState, actions: SubscriptionListActions, grid: Boolean) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
+    val isUnlocked = io.github.submark.core.ui.component.LocalIsUnlocked.current
     val clipboard = LocalClipboardManager.current
     val sub = item.subscription
     Box {
@@ -536,7 +537,7 @@ private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState,
             onClick = { actions.onOpen(item) },
             onLongClick = { menuOpen = true },
         )
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        if (!LocalAppLocked.current) DropdownMenu(expanded = menuOpen && !LocalAppLocked.current, onDismissRequest = { menuOpen = false }) {
             if (SubscriptionCardModel.isMarkable(sub)) {
                 MenuEntry(R.string.subscriptions_list_action_mark_paid, Icons.Rounded.TaskAlt) {
                     menuOpen = false
@@ -564,8 +565,10 @@ private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState,
             if (state.listSettings.showCopyNotesButton && !note.isNullOrBlank()) {
                 MenuEntry(R.string.subscriptions_list_action_copy_note, Icons.Rounded.ContentCopy) {
                     menuOpen = false
-                    clipboard.setText(AnnotatedString(note))
-                    actions.onNoteCopied()
+                    if (isUnlocked()) {
+                        clipboard.setText(AnnotatedString(note))
+                        actions.onNoteCopied()
+                    }
                 }
             }
             HorizontalDivider()

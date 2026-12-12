@@ -314,6 +314,19 @@ class SubscriptionListLogicTest {
         assertThat(summary.thisMonth.compareTo(BigDecimal("3"))).isEqualTo(0)
     }
 
+    @Test fun hiddenChildPurchasesBelongToListedParentButSyncCopiesDoNot() {
+        val main = item("main", role = BundleRole.MAIN)
+        val child = item("child", parentId = main.id, role = BundleRole.CHILD)
+        val other = item("other", parentId = "filtered", role = BundleRole.CHILD)
+        val rows = SubscriptionListLogic.summaryItems(listOf(main, child, other), listOf(main), childrenShown = false)
+        val own = paid(child.id, today, "8").copy(kind = io.github.submark.core.model.PaymentKind.IN_APP_PURCHASE)
+        val extras = io.github.submark.feature.subscriptions.ui.common.PriceExtras(
+            io.github.submark.core.data.settings.AppSettings(list = ListSettings(showIapTotalPrice = true)), converter,
+            listOf(own, own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC), own.copy(subscriptionId = other.id)),
+        )
+        assertThat(extras.summary(rows.map { it.id }.toSet())).containsExactly("USD", BigDecimal("8"))
+    }
+
     @Test fun hiddenPausedChildContributesIndependentHistoryButNoFutureSchedule() {
         val main = item("main", role = BundleRole.MAIN, next = null)
         val child = item("child", parentId = main.id, role = BundleRole.CHILD, status = SubscriptionStatus.PAUSED)

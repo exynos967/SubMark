@@ -1,5 +1,6 @@
 package io.github.submark.feature.notifications.data
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.content.Context
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -27,6 +28,7 @@ import io.github.submark.core.ui.R as UiR
  */
 @HiltWorker
 class NotificationRefreshWorker @AssistedInject constructor(
+    private val notifications: PrivateNotifications,
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val rebuildService: ReminderRebuildService,
@@ -57,21 +59,21 @@ class NotificationRefreshWorker @AssistedInject constructor(
                     R.plurals.notifications_expired_multiple, summary.expiredIds.size, summary.expiredIds.size, names,
                 )
             }
-            post(manager, ALERT_EXPIRED, applicationContext.getString(R.string.notifications_expired_title), body)
+            post(ALERT_EXPIRED, applicationContext.getString(R.string.notifications_expired_title), body)
         }
         if (summary.trialEndedIds.isNotEmpty()) {
             val body = applicationContext.resources.getQuantityString(
                 R.plurals.notifications_trial_ended, summary.trialEndedIds.size, summary.trialEndedIds.size,
             )
-            post(manager, ALERT_TRIAL, applicationContext.getString(R.string.notifications_trial_title), body)
+            post(ALERT_TRIAL, applicationContext.getString(R.string.notifications_trial_title), body)
         }
         summary.walletFailures.forEachIndexed { index, failure ->
             val body = applicationContext.getString(R.string.notifications_wallet_body, failure.subscriptionName)
-            post(manager, ALERT_WALLET_BASE + index, applicationContext.getString(R.string.notifications_wallet_title), body)
+            post(ALERT_WALLET_BASE + index, applicationContext.getString(R.string.notifications_wallet_title), body)
         }
     }
 
-    private fun post(manager: NotificationManagerCompat, id: Int, title: String, body: String) {
+    private suspend fun post(id: Int, title: String, body: String) {
         val notification = NotificationCompat.Builder(applicationContext, NotificationChannels.ALERTS)
             .setSmallIcon(UiR.drawable.ic_stat_submark)
             .setContentTitle(title)
@@ -80,7 +82,7 @@ class NotificationRefreshWorker @AssistedInject constructor(
             .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, id))
             .setAutoCancel(true)
             .build()
-        manager.notify(id, notification)
+        notifications.post(id, notification)
     }
 
     companion object {

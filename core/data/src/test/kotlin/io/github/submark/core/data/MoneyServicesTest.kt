@@ -1,5 +1,6 @@
 package io.github.submark.core.data
 
+import io.github.submark.core.data.service.canManageSharing
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.currency.ExchangeRateSource
@@ -125,6 +126,25 @@ class MoneyServicesTest {
         h.wallets.deactivate(credit.id).orFail()
         assertThat(h.get(id).walletId).isNull()
         assertThat(h.wallets.deduct(credit.id, BigDecimal("1")).errorOrNull()).isEqualTo(DataError.Invalid(InvalidReason.WALLET_INACTIVE))
+    }
+
+    @Test fun sharingRejectsWishlistAndChildrenButExistingSplitsCanBeDisabled() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        val dao = h.db.subscriptionDao()
+        val regular = h.get(id)
+        val wishlist = regular.copy(kind = SubscriptionKind.WISHLIST)
+        for (blocked in listOf(wishlist, regular.copy(bundleRole = io.github.submark.core.model.BundleRole.CHILD))) {
+            dao.upsert(blocked)
+            assertThat(blocked.canManageSharing()).isFalse()
+            assertThat(h.shared.enable(id, "Me").errorOrNull()).isNotNull()
+            assertThat(h.db.sharedDao().getConfig(id)).isNull()
+        }
+        dao.upsert(regular)
+        h.shared.enable(id, "Me").orFail()
+        dao.upsert(h.get(id).copy(kind = SubscriptionKind.WISHLIST))
+        assertThat(h.get(id).canManageSharing()).isTrue()
+        h.shared.disable(id).orFail()
+        assertThat(h.get(id).canManageSharing()).isFalse()
     }
 
     @Test fun sharedSubscription_recordsUserShare() = runTest {

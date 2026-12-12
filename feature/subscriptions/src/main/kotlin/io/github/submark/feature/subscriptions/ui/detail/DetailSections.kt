@@ -131,6 +131,7 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
     val sub = content.subscription
     val showYmd = state.settings.list.showCustomCycleAsYmd
     val cost = if (sub.price.signum() == 0) stringResource(R.string.subscriptions_detail_free) else state.money(sub.price, sub.currencyCode)
+    val extras = io.github.submark.feature.subscriptions.ui.common.PriceExtras(state.settings, state.converter, content.payments)
     val tiles = mutableListOf<@Composable (Modifier) -> Unit>()
     when (sub.kind) {
         SubscriptionKind.LIFETIME -> {
@@ -184,15 +185,12 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
             ownPrice?.let { CostCalculator.annualOf(sub.copy(status = SubscriptionStatus.ACTIVE), it) }?.let { annual ->
                 tiles += { m ->
                     MetricTile(stringResource(R.string.subscriptions_detail_metric_annual), state.money(annual, sub.currencyCode), m) {
-                        val def = state.defaultCurrency
-                        if (def != sub.currencyCode) {
-                            state.converter?.convert(annual, sub.currencyCode, def)?.let { converted ->
-                                Text(
-                                    stringResource(R.string.subscriptions_detail_approx, state.money(converted, def)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                        extras.converted(annual, sub.currencyCode)?.let { converted ->
+                            Text(
+                                stringResource(R.string.subscriptions_detail_approx, state.money(converted, extras.currency)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -213,7 +211,6 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
             }
         }
     }
-    val extras = io.github.submark.feature.subscriptions.ui.common.PriceExtras(state.settings, state.converter, content.payments)
     extras.converted(sub.price, sub.currencyCode)?.let { amount ->
         tiles += { m -> MetricTile("≈ " + state.defaultCurrency, state.money(amount, state.defaultCurrency), m) }
     }
@@ -242,10 +239,8 @@ internal fun SharedSection(state: DetailUiState, content: DetailContent, onNavig
     val sub = content.subscription
     val shared = content.shared
     if (shared == null) {
-        if (sub.kind == SubscriptionKind.REGULAR && sub.bundleRole != BundleRole.CHILD) {
-            SectionCard(onClick = { onNavigate(SharedSettingsRoute(sub.id)) }) {
-                NavLine(stringResource(R.string.subscriptions_detail_shared_setup), stringResource(R.string.subscriptions_detail_shared_setup_hint))
-            }
+        SectionCard(onClick = { onNavigate(SharedSettingsRoute(sub.id)) }) {
+            NavLine(stringResource(R.string.subscriptions_detail_shared_setup), stringResource(R.string.subscriptions_detail_shared_setup_hint))
         }
         return
     }

@@ -411,8 +411,8 @@ private fun StatLine(label: String, value: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TypePicker(type: CustomFieldType, onSelect: (CustomFieldType) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    var expanded by remember(LocalAppLocked.current) { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded && !LocalAppLocked.current, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = stringResource(type.labelRes),
             onValueChange = {},
@@ -422,7 +422,7 @@ private fun TypePicker(type: CustomFieldType, onSelect: (CustomFieldType) -> Uni
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (!LocalAppLocked.current) ExposedDropdownMenu(expanded = expanded && !LocalAppLocked.current, onDismissRequest = { expanded = false }) {
             CustomFieldType.entries.forEach { option ->
                 DropdownMenuItem(
                     text = {
@@ -448,11 +448,11 @@ private fun TypePicker(type: CustomFieldType, onSelect: (CustomFieldType) -> Uni
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ScopePicker(categoryId: String?, categories: List<Category>, onSelect: (String?) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(LocalAppLocked.current) { mutableStateOf(false) }
     val globalLabel = stringResource(R.string.subscriptions_manage_field_scope_global)
     val current = categoryId?.let { id -> categories.firstOrNull { it.id == id }?.displayName()?.asString() }
         ?: if (categoryId == null) globalLabel else stringResource(R.string.subscriptions_manage_field_scope_missing)
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(expanded = expanded && !LocalAppLocked.current, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = current,
             onValueChange = {},
@@ -468,7 +468,7 @@ private fun ScopePicker(categoryId: String?, categories: List<Category>, onSelec
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (!LocalAppLocked.current) ExposedDropdownMenu(expanded = expanded && !LocalAppLocked.current, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text(globalLabel) }, onClick = {
                 expanded = false
                 onSelect(null)

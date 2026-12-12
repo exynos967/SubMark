@@ -51,7 +51,8 @@ fun SubMarkApp(
     onRetry: () -> Unit,
     launchRequest: LaunchRequest?,
     onLaunchRequestHandled: () -> Unit,
-    onUnlocked: () -> Unit,
+    isUnlocked: () -> Boolean,
+    onUnlocked: (Long) -> Unit,
     onDismissAlerts: () -> Unit,
 ) {
     val settings = state.settings
@@ -62,6 +63,7 @@ fun SubMarkApp(
     SubMarkTheme(config = settings.toThemeConfig()) {
         CompositionLocalProvider(
             LocalAppLocked provides state.locked,
+            io.github.submark.core.ui.component.LocalIsUnlocked provides isUnlocked,
             LocalHapticsEnabled provides settings.display.haptics,
             LocalSecurePolicy provides if (settings.security.hasPasscode) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
             LocalMoneyDisplayOptions provides MoneyDisplayOptions(hideDecimals = settings.money.hideDecimalPlaces),

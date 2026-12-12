@@ -1,5 +1,6 @@
 package io.github.submark.feature.notifications.data
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -34,6 +35,7 @@ import io.github.submark.core.ui.R as UiR
 @AndroidEntryPoint
 class PaymentReminderReceiver : BroadcastReceiver() {
 
+    @Inject lateinit var notifications: PrivateNotifications
     @Inject lateinit var subscriptionService: SubscriptionService
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var subscriptionRepository: SubscriptionRepository
@@ -42,7 +44,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_SHOW -> postReminder(context, intent)
             ACTION_MARK_PAID -> markPaid(context, intent)
-            ACTION_TEST -> postTest(context)
+            ACTION_TEST -> goAsync { postTest(context) }
         }
     }
 
@@ -108,7 +110,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                     if (!settings.security.hasPasscode) addAction(0, context.getString(R.string.notifications_action_mark_paid), markPaid)
                 }
                 .build()
-            manager.notify(requestCode, notification)
+            notifications.post(requestCode, notification)
         }
     }
 
@@ -172,13 +174,13 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                     )
                     .setAutoCancel(true)
                     .build()
-                manager.notify((subscriptionId + "|paid").hashCode() and 0x7FFFFFFF, notification)
+                notifications.post((subscriptionId + "|paid").hashCode() and 0x7FFFFFFF, notification)
             }
             // The change listener rebuilds reminders; markPaid notifies via the change bus.
         }
     }
 
-    private fun postTest(context: Context) {
+    private suspend fun postTest(context: Context) {
         NotificationChannels.create(context)
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
@@ -190,7 +192,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
             .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(context, ReminderAlarmScheduler.TEST_REQUEST_CODE))
             .setAutoCancel(true)
             .build()
-        manager.notify(ReminderAlarmScheduler.TEST_REQUEST_CODE, notification)
+        notifications.post(ReminderAlarmScheduler.TEST_REQUEST_CODE, notification)
     }
 
     companion object {

@@ -120,8 +120,9 @@ class PanelRepository @Inject constructor(
 
     /** Creates or updates a budget config; stores the secret when non-blank (blank keeps the old one). */
     suspend fun saveBudget(form: ApiBudgetForm): ApiBudgetConfig = credentials.withLock {
-        require(form.baseUrl.isNullOrBlank() || HostRules.allowed(form.baseUrl))
+        require(form.baseUrl.isNullOrBlank() || HostRules.allowedBudgetBase(form.baseUrl))
         val existing = form.id?.let { apiBudgetDao.get(it) }
+        require(form.apiKey.isNotBlank() || (existing != null && form.matches(existing) && !budgetSecret(existing.id).isNullOrBlank()))
         val now = time.now()
         // One config per service type (also enforced by the unique index).
         if (existing == null || existing.serviceType != form.serviceType) {
@@ -181,6 +182,10 @@ class PanelRepository @Inject constructor(
         val apiKey = SecretKeys.serviceApiKey(id)
         val same = form.matches(existing)
         val emby = form.type == ServiceType.EMBY
+        if (emby) {
+            val (pass, key) = resolveEmby(form, existing)
+            require(!key.isNullOrBlank() || (!pass.isNullOrBlank() && !form.username.isNullOrBlank()))
+        }
         val remove = form.obsoleteSecrets(id, same)
         if (remove.isNotEmpty()) secretStore.removeAll(remove)
         val safe = connection.redacted()
@@ -241,6 +246,7 @@ class PanelRepository @Inject constructor(
 
     /** Fetch without persisting — used by the edit screen's "Test connection". */
     suspend fun testBudget(form: ApiBudgetForm): BudgetSnapshot {
+        require(form.baseUrl.isNullOrBlank() || HostRules.allowedBudgetBase(form.baseUrl))
         val key = form.apiKey.ifBlank {
             credentials.withLock { form.id?.takeIf { form.matches(apiBudgetDao.get(it)) }?.let { budgetSecret(it) } }
         }
@@ -262,6 +268,9 @@ class PanelRepository @Inject constructor(
     }
 
     private suspend fun fetchBudgetSnapshot(config: ApiBudgetConfig, key: String): BudgetSnapshot {
+        if (!config.baseUrl.isNullOrBlank() && !HostRules.allowedBudgetBase(config.baseUrl.orEmpty())) {
+            throw PanelFetchException(PanelErrorReason.MISSING_CONFIG)
+        }
         val now = time.now()
         return when (config.serviceType) {
             ApiServiceType.DEEPSEEK -> deepSeek.fetch(key, now)
@@ -314,10 +323,7 @@ class PanelRepository @Inject constructor(
     suspend fun testService(form: ServiceConnectionForm): ServiceSnapshot {
         val id = form.id ?: "probe"
         val (password, apiKey) = credentials.withLock {
-            val stored = form.id?.takeIf { form.matches(loadService(it)) }
-            val key = if (form.useApiKey) form.apiKey?.takeIf { it.isNotBlank() } ?: stored?.let { serviceApiKey(it) } else null
-            val pass = if (!form.useApiKey) form.password?.takeIf { it.isNotBlank() } ?: stored?.let { servicePassword(it) } else null
-            pass to key
+            resolveEmby(form, form.id?.let { loadService(it) })
         }
         val probe = ServiceConnection(
             id = id,
@@ -328,6 +334,18 @@ class PanelRepository @Inject constructor(
             createdAt = time.now(),
         )
         return fetchServiceSnapshot(probe, password, apiKey)
+    }
+
+    private suspend fun resolveEmby(form: ServiceConnectionForm, existing: ServiceConnection?): Pair<String?, String?> {
+        if (form.type != ServiceType.EMBY) return null to null
+        val stored = existing?.takeIf(form::matches)
+        if (form.useApiKey) {
+            return null to (form.apiKey?.takeIf { it.isNotBlank() } ?: stored?.let { serviceApiKey(it.id) })
+        }
+        // Older rows can contain both secrets; Emby always preferred the API key.
+        val password = form.password?.takeIf { it.isNotBlank() } ?: stored
+            ?.takeIf { serviceApiKey(it.id).isNullOrBlank() }?.let { servicePassword(it.id) }
+        return password to null
     }
 
     private suspend fun fetchServiceSnapshot(

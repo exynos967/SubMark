@@ -1,0 +1,4 @@
+<resources>
+    <string name="private_notification_title">SubMark 提醒</string>
+    <string name="private_notification_body">打开应用并解锁以查看详情。</string>
+</resources>

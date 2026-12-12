@@ -34,6 +34,7 @@ import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SecretKeys
+import io.github.submark.core.model.ServiceConnection
 import io.github.submark.core.model.ServiceType
 import io.github.submark.core.model.Wallet
 import io.github.submark.core.model.WalletTransaction
@@ -202,11 +203,14 @@ class ExportService @Inject internal constructor(
         val connections = bundle.serviceConnections.distinctBy { it.id }.mapNotNull { incoming ->
             val old = services[incoming.id]
             if (mode == RestoreMode.MERGE && old != null) return@mapNotNull null
-            val base = incoming.type == ServiceType.EMBY
             if (old != null && old.type == incoming.type &&
-                target(old.url, base) == target(incoming.url, base) &&
-                old.username.orEmpty().trim() == incoming.username.orEmpty().trim()
+                old.username.orEmpty().trim() == incoming.username.orEmpty().trim() &&
+                sameServiceTarget(old, incoming.url)
             ) {
+                if (old.type == ServiceType.CLASH && old.url != HostRules.redacted(old.url, hidePath = true)) {
+                    // Only the trusted local URL may survive redaction, never a URL from the backup.
+                    secrets.put(SecretKeys.serviceUrl(old.id), old.url)
+                }
                 removedServices.remove(old.id)
                 incoming
             } else {
@@ -226,8 +230,21 @@ class ExportService @Inject internal constructor(
         return bundle.copy(apiBudgetConfigs = configs, serviceConnections = connections).sanitized()
     }
 
+    private suspend fun sameServiceTarget(old: ServiceConnection, incoming: String): Boolean {
+        val base = old.type == ServiceType.EMBY
+        if (target(old.url, base) == target(incoming, base)) return true
+        if (old.type != ServiceType.CLASH) return false
+        // Re-importing a legacy backup after migration must still match the exact private feed.
+        val local = secrets.get(SecretKeys.serviceUrl(old.id)) ?: return false
+        return HostRules.redacted(local, hidePath = true) == old.url && target(local, false) == target(incoming, false)
+    }
+
     private fun ExportBundle.sanitized() = copy(
-        apiBudgetConfigs = apiBudgetConfigs.map { it.copy(snapshotJson = null) },
+        apiBudgetConfigs = apiBudgetConfigs.map { config ->
+            val base = config.baseUrl
+            if (base.isNullOrBlank() || HostRules.allowedBudgetBase(base)) config.copy(snapshotJson = null)
+            else config.copy(baseUrl = HostRules.redacted(base, hidePath = false).ifEmpty { null }, enabled = false, snapshotJson = null)
+        },
         serviceConnections = serviceConnections.map {
             it.copy(url = HostRules.redacted(it.url, it.type == ServiceType.CLASH), snapshotJson = null)
         },

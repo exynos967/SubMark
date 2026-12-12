@@ -179,4 +179,5 @@
     <string name="panel_service_interval_invalid">间隔至少 15 分钟</string>
     <string name="panel_service_copy_url">复制 URL</string>
     <string name="panel_service_copied">已复制</string>
+    <string name="panel_budget_base_url_invalid">请使用 HTTPS 或局域网 HTTP 地址，不能包含用户名、密码、查询参数或片段。</string>
 </resources>

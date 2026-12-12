@@ -1,0 +1,4 @@
+<resources>
+    <string name="private_notification_title">SubMark reminder</string>
+    <string name="private_notification_body">Open the app and unlock to view details.</string>
+</resources>

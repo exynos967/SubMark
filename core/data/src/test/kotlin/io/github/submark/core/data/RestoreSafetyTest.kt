@@ -46,6 +46,19 @@ class RestoreSafetyTest {
 
     @After fun close() = h.close()
 
+    @Test fun lateBackupCompletionCannotOverwriteEditedProfile() = runTest {
+        val dao = h.db.backupDao()
+        val old = io.github.submark.core.model.BackupProfile("p", "dav", "https://old.org", username = "old", createdAt = now)
+        dao.upsert(old)
+        val edited = old.copy(serverUrl = "https://new.org", username = "new", remotePath = "changed")
+        dao.upsert(edited)
+        dao.updateRunStatus(old.id, now, now.plusSeconds(5), null)
+        dao.updateRunStatus(old.id, now.plusSeconds(10), null, "failed")
+        assertThat(dao.getProfile(old.id)).isEqualTo(edited.copy(
+            lastAttemptAt = now.plusSeconds(10), lastSuccessAt = now.plusSeconds(5), lastError = "failed",
+        ))
+    }
+
     @Test fun exportOmitsRawPayloadAndPrivateServiceUrls() = runTest {
         val privateUrl = "https://alice:private@example.org/feed/private?key=private#private"
         h.db.serviceConnectionDao().upsert(service.copy(url = privateUrl, type = ServiceType.CLASH))
@@ -111,6 +124,8 @@ class RestoreSafetyTest {
         assertThat(dao.get(feed.id)?.autoRefresh).isTrue()
         assertThat(h.secrets.get(SecretKeys.serviceApiKey(feed.id))).isEqualTo("local")
 
+        assertThat(h.secrets.get(SecretKeys.serviceUrl(feed.id))).isEqualTo(feed.url)
+        assertThat(dao.get(feed.id)?.url).isEqualTo("https://example.org/")
         val changed = feed.copy(url = "${feed.url}/")
         h.export.import(bundle.copy(serviceConnections = listOf(changed)), RestoreMode.REPLACE_MATCHING).orFail()
         val restored = dao.getAll().single()
@@ -118,6 +133,27 @@ class RestoreSafetyTest {
         assertThat(restored.enabled).isFalse()
         assertThat(restored.autoRefresh).isFalse()
         assertThat(h.secrets.get(SecretKeys.serviceApiKey(feed.id))).isNull()
+    }
+
+    @Test fun matchingClashRestoreMovesOnlyLocalUrlToSecretsBeforeScrubbing() = runTest {
+        val feed = service.copy(type = ServiceType.CLASH, url = "https://example.org/private/?token=private")
+        h.db.serviceConnectionDao().upsert(feed)
+        repeat(2) {
+            h.export.import(bundle.copy(serviceConnections = listOf(feed)), RestoreMode.EXACT).orFail()
+            assertThat(h.secrets.get(SecretKeys.serviceUrl(feed.id))).isEqualTo(feed.url)
+        }
+        assertThat(h.db.serviceConnectionDao().get(feed.id)?.url).isEqualTo("https://example.org/")
+        assertThat(h.export.encode(h.export.export())).doesNotContain("private")
+    }
+
+    @Test fun importedAndExportedBudgetBasesNeverCarrySecrets() = runTest {
+        val unsafe = budget.copy(baseUrl = "https://private:private@example.org/base?token=private#private")
+        val incoming = bundle.copy(apiBudgetConfigs = listOf(unsafe))
+        assertThat(h.export.encode(incoming)).doesNotContain("private")
+        h.export.import(incoming, RestoreMode.EXACT).orFail()
+        val restored = h.db.apiBudgetDao().getAll().single()
+        assertThat(restored.baseUrl).isEqualTo("https://example.org/base")
+        assertThat(restored.enabled).isFalse()
     }
 
     @Test fun cleanupFailureAndRetryCannotReattachOldSecrets() = runTest {

@@ -21,6 +21,17 @@ class PriceExtrasTest {
         assertNull(PriceExtras(off, converter, emptyList()).converted(14.toBigDecimal(), "CNY"))
     }
 
+    @Test fun annualEstimateRespectsConversionSwitchAndUsesThePersonalShare() {
+        val sub = Subscription(name = "Shared", price = 140.toBigDecimal(), currencyCode = "CNY",
+            billingCycle = BillingCycle.MONTHLY, categoryId = "c", startDate = LocalDate.EPOCH,
+            createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH)
+        val annual = io.github.submark.core.domain.CostCalculator.annualOf(sub, 14.toBigDecimal())
+        val visible = PriceExtras(settings, converter, emptyList())
+        assertEquals(0, requireNotNull(visible.converted(annual, sub.currencyCode)).compareTo(24.toBigDecimal()))
+        val off = settings.copy(money = MoneySettings(showCurrencyConversion = false))
+        assertNull(PriceExtras(off, converter, emptyList()).converted(annual, sub.currencyCode))
+    }
+
     @Test fun purchasesIncludePriorYearsButNoFailuresOrBundleCopies() {
         val row = PaymentRecord(subscriptionId = "a", amount = 5.toBigDecimal(), currencyCode = "USD",
             paymentDate = LocalDate.of(2020, 1, 1), kind = PaymentKind.IN_APP_PURCHASE,

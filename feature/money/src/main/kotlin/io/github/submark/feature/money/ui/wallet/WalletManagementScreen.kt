@@ -1,5 +1,6 @@
 package io.github.submark.feature.money.ui.wallet
 
+import io.github.submark.core.ui.component.LocalAppLocked
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -275,7 +276,7 @@ private fun WalletCard(
     onReactivate: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(LocalAppLocked.current) { mutableStateOf(false) }
     SectionCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             WalletIconBadge(wallet, size = 44)
@@ -288,7 +289,7 @@ private fun WalletCard(
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.money_more_actions_for, wallet.name))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = menu && !LocalAppLocked.current, onDismissRequest = { menu = false }) {
                     onTopUp?.let { action ->
                         DropdownMenuItem(text = { Text(stringResource(R.string.money_wallet_top_up)) }, onClick = { menu = false; action() })
                     }

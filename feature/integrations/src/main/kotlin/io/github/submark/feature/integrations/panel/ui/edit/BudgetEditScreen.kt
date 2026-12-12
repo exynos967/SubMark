@@ -233,7 +233,10 @@ fun BudgetEditScreen(
                     isError = state.fieldError == BudgetFieldError.BASE_URL_REQUIRED,
                     supportingText = {
                         if (state.fieldError == BudgetFieldError.BASE_URL_REQUIRED) {
-                            Text(stringResource(R.string.panel_budget_base_url_required))
+                            Text(stringResource(
+                                if (state.baseUrl.isBlank()) R.string.panel_budget_base_url_required
+                                else R.string.panel_budget_base_url_invalid
+                            ))
                         }
                     },
                     singleLine = true,

@@ -1,5 +1,6 @@
 package io.github.submark.feature.settings.ui.security
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,6 +38,7 @@ data class SecurityUiState(
 
 @HiltViewModel
 class SecuritySettingsViewModel @Inject constructor(
+    private val notifications: PrivateNotifications,
     @ApplicationContext private val context: Context,
     settings: SettingsRepository,
     private val session: io.github.submark.core.data.settings.AuthSession,
@@ -159,6 +161,11 @@ class SecuritySettingsViewModel @Inject constructor(
         task = viewModelScope.launch {
             controller.setPasscode(code) { beginWrite(id) }
             if (sequence != id || flowState.value?.persisting != true) return@launch
+            if (mode == PasscodeFlowMode.SET) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    notifications.clearOnLockEnabled()
+                }
+            }
             flowState.value = null
             val msg = if (mode == PasscodeFlowMode.CHANGE) R.string.settings_security_passcode_changed else R.string.settings_security_passcode_set
             snackbar.send(SnackbarMessage(UiText.res(msg)))

@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
                 state = state,
                 launchRequest = launchRequest,
                 onLaunchRequestHandled = { viewModel.handled(launchRequest) },
+                isUnlocked = viewModel::isUnlocked,
                 onUnlocked = viewModel::onUnlocked,
                 onDismissAlerts = viewModel::dismissAlerts,
             )

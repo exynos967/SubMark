@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.detail
 
+import io.github.submark.core.data.service.canManageSharing
+import io.github.submark.core.ui.component.LocalAppLocked
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -137,8 +139,9 @@ fun SubscriptionDetailScreen(
 ) {
     val content = state.content
     val context = LocalContext.current
+    val isUnlocked = io.github.submark.core.ui.component.LocalIsUnlocked.current
     val clipboard = LocalClipboardManager.current
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf<PendingDialog?>(null) }
     var viewingPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -156,7 +159,7 @@ fun SubscriptionDetailScreen(
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.subscriptions_detail_more_actions))
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (!LocalAppLocked.current) DropdownMenu(expanded = menuOpen && !LocalAppLocked.current, onDismissRequest = { menuOpen = false }) {
                             MenuItem(R.string.subscriptions_detail_action_share, Icons.Rounded.Share) {
                                 menuOpen = false
                                 onNavigate(ShareSubscriptionRoute(id))
@@ -220,7 +223,9 @@ fun SubscriptionDetailScreen(
                 }
                 item(key = "metrics") { MetricsSection(state, content) }
                 item(key = "bundle") { BundleSection(state, content, onNavigate) }
-                if (sub.kind != SubscriptionKind.WISHLIST && state.settings.addForm.showSharing(sub.isShared)) item(key = "shared") { SharedSection(state, content, onNavigate) }
+                if (sub.canManageSharing() && state.settings.addForm.showSharing(sub.isShared)) {
+                    item(key = "shared") { SharedSection(state, content, onNavigate) }
+                }
                 content.wallet?.let { wallet -> item(key = "wallet") { WalletSection(state, wallet, onNavigate) } }
                 if (sub.kind != SubscriptionKind.WISHLIST) item(key = "payments") { PaymentHistorySection(state, content, onNavigate) }
                 item(key = "details") {
@@ -229,8 +234,10 @@ fun SubscriptionDetailScreen(
                 item(key = "fields") { CustomFieldsSection(content.fields) }
                 item(key = "note") {
                     NoteSection(sub.note) { text ->
-                        clipboard.setText(AnnotatedString(text))
-                        actions.onCopied()
+                        if (isUnlocked()) {
+                            clipboard.setText(AnnotatedString(text))
+                            actions.onCopied()
+                        }
                     }
                 }
                 item(key = "photos") { PhotosSection(content.photos) { viewingPhotoId = it.id } }

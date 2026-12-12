@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.data.price
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -38,6 +39,7 @@ const val PRICE_DROP_CHANNEL_ID = "price_drop"
 /** Periodic App Store price check for all enabled monitors; posts drop notifications. */
 @HiltWorker
 class PriceCheckWorker @AssistedInject constructor(
+    private val notifications: PrivateNotifications,
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val monitorDao: PriceMonitorDao,
@@ -85,6 +87,7 @@ class PriceCheckWorker @AssistedInject constructor(
                     val drop = previous?.let { PriceCheck.dropPercent(it.price, price.price) }
                     if (drop != null && drop >= thresholdPercent && previous.price != price.price) {
                         notifyDrop(
+                            notifications = notifications,
                             context = applicationContext,
                             appName = name,
                             region = price.region,
@@ -146,7 +149,8 @@ class PriceCheckWorker @AssistedInject constructor(
             return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
 
-        internal fun notifyDrop(
+        internal suspend fun notifyDrop(
+            notifications: PrivateNotifications,
             context: Context,
             appName: String,
             region: String,
@@ -181,8 +185,7 @@ class PriceCheckWorker @AssistedInject constructor(
                 )
                 .setAutoCancel(true)
                 .build()
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(appName.hashCode() + region.hashCode(), notification)
+            notifications.post(appName.hashCode() + region.hashCode(), notification)
         }
     }
 }

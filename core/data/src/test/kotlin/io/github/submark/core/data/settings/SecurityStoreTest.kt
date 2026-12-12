@@ -24,10 +24,17 @@ class SecurityStoreTest {
             transform(data.value).also { data.value = it }
     }
 
+    private val clock = object : io.github.submark.core.data.time.TimeProvider {
+        override fun now() = java.time.Instant.EPOCH
+        override fun elapsedRealtimeMs() = 50_000L
+        override fun zone() = java.time.ZoneOffset.UTC
+        override fun today() = java.time.LocalDate.EPOCH
+    }
+
     private suspend fun read(block: suspend (SettingsRepository) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val lock = DataStoreFactory.create(serializer = SecuritySerializer, scope = scope, produceFile = { File(folder.root, "security") })
-        try { block(DataStoreSettingsRepository(prefs, lock)) } finally { scope.coroutineContext.job.cancelAndJoin() }
+        try { block(DataStoreSettingsRepository(prefs, lock, clock)) } finally { scope.coroutineContext.job.cancelAndJoin() }
     }
 
     @Test fun migratesOnceAndSurvivesDisplayCorruption() = runBlocking {
@@ -49,6 +56,20 @@ class SecurityStoreTest {
             repository.update { AppSettings() }
             assertEquals(security, repository.settings.first().security)
         }
+    }
+
+    @Test fun migrationCapsAndPersistsLegacyPenalty() = runBlocking {
+        val old = SecuritySettings(lockoutUntil = clock.now().plusSeconds(86_400))
+        prefs.data.value = AppSettings(security = old)
+        repeat(2) {
+            read {
+                val migrated = it.settings.first().security
+                assertEquals(50_000L, migrated.lockoutStartedMs)
+                assertEquals(clock.now().plusSeconds(30), migrated.lockoutUntil)
+            }
+        }
+        assertEquals(25_000L, old.copy(lockoutUntil = clock.now().plusSeconds(5)).withMonotonicPenalty(clock).lockoutStartedMs)
+        assertNull(old.copy(lockoutUntil = clock.now()).withMonotonicPenalty(clock).lockoutUntil)
     }
 
     @Test fun brokenOrMissingMigratedSecurityNeverOpensData() = runBlocking {

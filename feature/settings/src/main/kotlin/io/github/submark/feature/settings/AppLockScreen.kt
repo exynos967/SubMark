@@ -52,17 +52,17 @@ import io.github.submark.feature.settings.ui.security.PasscodeKeypad
  * Five wrong codes lock input for 30 seconds. Back sends the app to the background instead of bypassing the lock.
  */
 @Composable
-fun AppLockScreen(onUnlocked: () -> Unit) {
+fun AppLockScreen(onUnlocked: (Long) -> Unit) {
     val viewModel: AppLockViewModel = hiltViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val currentOnUnlocked by rememberUpdatedState(onUnlocked)
 
-    LaunchedEffect(Unit) { viewModel.refreshLockout() }
-    LaunchedEffect(state.unlocked) {
-        if (state.unlocked) {
+    val generation by viewModel.generations.collectAsStateWithLifecycle()
+    LaunchedEffect(state.authenticatedGeneration) {
+        state.authenticatedGeneration?.let { expected ->
             viewModel.consumeUnlock()
-            currentOnUnlocked()
+            currentOnUnlocked(expected)
         }
     }
     BackHandler { context.findActivity()?.moveTaskToBack(true) }
@@ -72,17 +72,18 @@ fun AppLockScreen(onUnlocked: () -> Unit) {
     val biometricUsable = state.biometricEnabled &&
         remember(state.biometricEnabled) { Biometrics.availability(context) } == BiometricAvailability.AVAILABLE
     val promptBiometric: () -> Unit = {
+        val expected = generation
         Biometrics.authenticate(
             context = context,
             title = title,
             subtitle = null,
             negativeText = negative,
-            onSuccess = viewModel::onBiometricSuccess,
+            onSuccess = { viewModel.onBiometricSuccess(expected) },
             onError = { _, _ -> },
         )
     }
-    var autoPrompted by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(biometricUsable) {
+    var autoPrompted by rememberSaveable(generation) { mutableStateOf(false) }
+    LaunchedEffect(biometricUsable, generation) {
         if (biometricUsable && !autoPrompted && state.lockoutSeconds <= 0) {
             autoPrompted = true
             promptBiometric()

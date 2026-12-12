@@ -224,7 +224,7 @@ fun ServiceEditScreen(
                 SettingsSwitchRow(
                     title = stringResource(R.string.panel_service_api_key),
                     checked = state.useApiKey,
-                    onCheckedChange = { v -> onUpdate { it.copy(useApiKey = v, apiKey = "", password = "") } },
+                    onCheckedChange = { v -> onUpdate { it.copy(useApiKey = v) } },
                 )
                 if (!state.useApiKey) {
                     OutlinedTextField(
@@ -238,8 +238,11 @@ fun ServiceEditScreen(
                         value = state.password,
                         onValueChange = { v -> onUpdate { it.copy(password = v) } },
                         label = { Text(stringResource(R.string.panel_service_password)) },
+                        isError = state.fieldError == ServiceFieldError.AUTH_REQUIRED,
                         supportingText = {
-                            if (state.isEdit && state.hasStoredPassword) {
+                            if (state.fieldError == ServiceFieldError.AUTH_REQUIRED) {
+                                Text(stringResource(R.string.panel_service_auth_required))
+                            } else if (state.isEdit && state.hasStoredPassword) {
                                 Text(stringResource(R.string.panel_service_password_keep))
                             }
                         },

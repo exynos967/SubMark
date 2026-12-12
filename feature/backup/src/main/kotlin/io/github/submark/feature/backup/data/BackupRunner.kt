@@ -219,7 +219,7 @@ class BackupRunner @Inject constructor(
 
                 job = job.copy(phase = BackupJobPhase.COMPLETED, finishedAt = time.now())
                 dao.upsertJob(job)
-                updateProfile(profile) { it.copy(lastSuccessAt = time.now(), lastAttemptAt = job.startedAt, lastError = null) }
+                dao.updateRunStatus(profile.id, job.startedAt, time.now(), null)
                 staged.delete()
                 encryptedFile?.delete()
                 Outcome.Success(job)
@@ -244,17 +244,13 @@ class BackupRunner @Inject constructor(
     private suspend fun fail(profile: BackupProfile, job: BackupJob, failure: BackupFailure): Outcome {
         val failed = job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now(), error = failure.toString())
         dao.upsertJob(failed)
-        updateProfile(profile) { it.copy(lastAttemptAt = failed.startedAt, lastError = failed.error) }
+        dao.updateRunStatus(profile.id, failed.startedAt, null, failed.error)
         return Outcome.Failed(failed, failure)
     }
 
     private suspend fun finishWithoutJob(profile: BackupProfile, failure: BackupFailure): Outcome {
-        updateProfile(profile) { it.copy(lastAttemptAt = time.now(), lastError = failure.toString()) }
+        dao.updateRunStatus(profile.id, time.now(), null, failure.toString())
         return Outcome.Failed(null, failure)
-    }
-
-    private suspend fun updateProfile(profile: BackupProfile, transform: (BackupProfile) -> BackupProfile) {
-        dao.getProfile(profile.id)?.let { dao.upsert(transform(it)) }
     }
 
     private suspend fun prune(profile: BackupProfile, password: String, root: okhttp3.HttpUrl, now: Instant) {

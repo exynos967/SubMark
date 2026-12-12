@@ -273,7 +273,7 @@ private fun EnabledRow(
     onDelete: () -> Unit,
 ) {
     val isDefault = currency.code == env.defaultCode
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(LocalAppLocked.current) { mutableStateOf(false) }
     SectionCard(onClick = onEdit, contentPadding = PaddingValues(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SymbolCircle(currency.symbol)
@@ -304,7 +304,7 @@ private fun EnabledRow(
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.money_more_actions_for, currency.code))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = menu && !LocalAppLocked.current, onDismissRequest = { menu = false }) {
                     if (!isDefault) DropdownMenuItem(text = { Text(stringResource(R.string.money_currency_set_default)) }, onClick = { menu = false; onSetDefault() })
                     DropdownMenuItem(text = { Text(stringResource(CoreR.string.ui_action_edit)) }, onClick = { menu = false; onEdit() })
                     if (!isDefault) DropdownMenuItem(text = { Text(stringResource(R.string.money_currency_disable)) }, onClick = { menu = false; onDisable() })

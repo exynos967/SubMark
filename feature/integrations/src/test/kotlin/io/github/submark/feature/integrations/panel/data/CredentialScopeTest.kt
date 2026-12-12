@@ -1,5 +1,8 @@
 package io.github.submark.feature.integrations.panel.data
 
+import io.github.submark.core.data.network.HostRules
+import io.github.submark.feature.integrations.panel.ui.edit.BudgetEditUiState
+import io.github.submark.feature.integrations.panel.ui.edit.ServiceEditUiState
 import org.junit.Test
 import org.junit.Assert.*
 import io.github.submark.core.model.*
@@ -21,6 +24,39 @@ class CredentialScopeTest {
         assertFalse(form.copy(url = "https://another.org/feed").matches(service))
         assertFalse(form.copy(type = ServiceType.CLASH, url = "$url/").matches(service.copy(type = ServiceType.CLASH)))
         assertEquals(3, form.obsoleteSecrets("id", false).size)
+    }
+
+    @Test fun switchingEmbyModeOrAccountRequiresFreshInputEvenWhenBothWereStored() {
+        val state = ServiceEditUiState(type = ServiceType.EMBY, url = url, username = "me",
+            hasStoredPassword = true, hasStoredApiKey = true, password = "typed", apiKey = "typed")
+        assertTrue(state.edited(state.copy(url = "$url/")).credentialsReady)
+        for (next in listOf(state.copy(url = "https://other.org"), state.copy(useApiKey = true), state.copy(username = "other"))) {
+            val changed = state.edited(next)
+            assertFalse(changed.credentialsReady)
+            assertFalse(changed.hasStoredApiKey || changed.hasStoredPassword)
+            assertEquals("", changed.password)
+            assertEquals("", changed.apiKey)
+        }
+        assertTrue(state.edited(state.copy(useApiKey = true)).copy(apiKey = "new").credentialsReady)
+    }
+
+    @Test fun changingBudgetTargetDropsTypedAndStoredKeys() {
+        val state = BudgetEditUiState(id = "budget", serviceType = ApiServiceType.NEWAPI, baseUrl = url,
+            userId = "42", apiKey = "typed", hasStoredKey = true)
+        assertTrue(state.edited(state.copy(name = "rename")).credentialsReady)
+        for (next in listOf(state.copy(userId = "43"), state.copy(serviceType = ApiServiceType.VAPI), state.copy(baseUrl = "$url/new"))) {
+            val changed = state.edited(next)
+            assertEquals("", changed.apiKey)
+            assertFalse(changed.credentialsReady)
+        }
+    }
+
+    @Test fun budgetBaseAllowsOnlyTransportSafeUrlsWithoutPrivateComponents() {
+        assertTrue(HostRules.allowedBudgetBase("http://192.168.1.1:8080/api"))
+        assertTrue(HostRules.allowedBudgetBase(url))
+        for (invalid in listOf("https://user:pass@example.org", "https://user@example.org", "$url?token=x", "$url#secret", "http://example.org")) {
+            assertFalse(HostRules.allowedBudgetBase(invalid))
+        }
     }
 
     @Test fun budgetBindsAccountAndService() {

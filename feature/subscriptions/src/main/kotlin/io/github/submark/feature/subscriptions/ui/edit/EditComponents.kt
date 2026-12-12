@@ -75,7 +75,7 @@ fun <T> SelectField(
     supportingText: String? = null,
     isError: Boolean = false,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(LocalAppLocked.current) { mutableStateOf(false) }
     Box(modifier) {
         OutlinedTextField(
             value = value,
@@ -94,7 +94,7 @@ fun <T> SelectField(
                 .matchParentSize()
                 .clickable(enabled = enabled, role = Role.DropdownList) { expanded = true },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (!LocalAppLocked.current) DropdownMenu(expanded = expanded && !LocalAppLocked.current, onDismissRequest = { expanded = false }) {
             options.forEach { (key, text) ->
                 DropdownMenuItem(text = { Text(text) }, onClick = {
                     expanded = false

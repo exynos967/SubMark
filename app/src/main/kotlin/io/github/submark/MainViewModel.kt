@@ -73,8 +73,11 @@ class MainViewModel @Inject constructor(
         MainUiState(startup = startup, settings = settings, locked = settings.security.hasPasscode && isLocked, alerts = pendingAlerts)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MainUiState())
 
+    fun isUnlocked() = session.unlocked
+
     fun checkGrace() {
         val since = backgroundedAt ?: return
+        backgroundedAt = null
         if (uiState.value.settings?.security?.hasPasscode != false &&
             AppLockController.shouldLock(since, timeProvider.elapsedRealtimeMs())
         ) session.lock()
@@ -87,7 +90,6 @@ class MainViewModel @Inject constructor(
 
         override fun onStart(owner: LifecycleOwner) {
             checkGrace()
-            backgroundedAt = null
             val today = timeProvider.today()
             if (today != lastForegroundDay) {
                 lastForegroundDay = today
@@ -101,7 +103,7 @@ class MainViewModel @Inject constructor(
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
         viewModelScope.launch {
             lockController.isLockEnabled.collect { enabled ->
-                if (!enabled) session.unlock()
+                if (!enabled) session.unlock(session.generation)
             }
         }
         viewModelScope.launch {
@@ -109,8 +111,8 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun onUnlocked() {
-        session.unlock()
+    fun onUnlocked(generation: Long) {
+        session.unlock(generation)
     }
 
     fun dismissAlerts() {

@@ -1,5 +1,6 @@
 package io.github.submark.feature.subscriptions.ui.manage.field
 
+import io.github.submark.core.ui.component.LocalAppLocked
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -133,10 +134,10 @@ internal fun FieldInputPreview(
                 }
             }
             CustomFieldType.DROPDOWN -> {
-                var expanded by remember { mutableStateOf(false) }
+                var expanded by remember(LocalAppLocked.current) { mutableStateOf(false) }
                 var selected by remember { mutableStateOf<String?>(null) }
                 val labels = options.map { it.label }.filter { it.isNotBlank() }
-                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                ExposedDropdownMenuBox(expanded = expanded && !LocalAppLocked.current, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(
                         value = selected.orEmpty(),
                         onValueChange = {},
@@ -146,7 +147,7 @@ internal fun FieldInputPreview(
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                         modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
                     )
-                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    if (!LocalAppLocked.current) ExposedDropdownMenu(expanded = expanded && !LocalAppLocked.current, onDismissRequest = { expanded = false }) {
                         labels.forEach { option ->
                             DropdownMenuItem(text = { Text(option) }, onClick = {
                                 selected = option

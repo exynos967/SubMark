@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.worker
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -39,6 +40,7 @@ import java.util.concurrent.TimeUnit
  */
 @HiltWorker
 class PanelRefreshWorker @AssistedInject constructor(
+    private val notifications: PrivateNotifications,
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val apiBudgetDao: ApiBudgetDao,
@@ -69,7 +71,7 @@ class PanelRefreshWorker @AssistedInject constructor(
             }
     }
     /** Posts the alert only on a fresh crossing (normal → warning/over) within the current month. */
-    private fun maybeNotify(
+    private suspend fun maybeNotify(
         id: String,
         name: String,
         thresholdPercent: Int,
@@ -106,7 +108,7 @@ class PanelRefreshWorker @AssistedInject constructor(
             .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, id.hashCode()))
             .setAutoCancel(true)
             .build()
-        notificationManager.notify(id.hashCode(), notification)
+        notifications.post(id.hashCode(), notification)
     }
 
     private fun ensureChannel() {

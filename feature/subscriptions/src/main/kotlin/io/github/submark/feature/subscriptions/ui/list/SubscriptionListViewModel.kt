@@ -161,7 +161,8 @@ class SubscriptionListViewModel @Inject constructor(
         val sorted = SubscriptionListLogic.sort(filtered, prefs.sortField, prefs.sortDirection, segment, converter, currency)
         val today = time.today()
         val partition = SubscriptionListLogic.partitionFolders(sorted, src.folders, payments, today, converter, currency)
-        val summary = SubscriptionListLogic.summary(SubscriptionListLogic.summaryItems(src.items, filtered, prefs.showChildSubscriptions), payments, today, converter, currency)
+        val summaryItems = SubscriptionListLogic.summaryItems(src.items, filtered, prefs.showChildSubscriptions)
+        val summary = SubscriptionListLogic.summary(summaryItems, payments, today, converter, currency)
         val style = override ?: when (src.settings.list.defaultStyle) {
             DefaultListStyle.LIST -> ListStyle.LIST
             DefaultListStyle.GRID -> ListStyle.GRID
@@ -181,7 +182,7 @@ class SubscriptionListViewModel @Inject constructor(
             folders = partition.folders,
             items = partition.main,
             extras = extras,
-            iapSummary = extras.summary(filtered.map { it.id }.toSet()),
+            iapSummary = extras.summary(summaryItems.map { it.id }.toSet()),
             summary = summary.copy(count = filtered.size),
             listSettings = src.settings.list,
             archiveMode = prefs.archiveMode,

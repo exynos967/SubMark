@@ -67,6 +67,12 @@ data class ProfileEditorUiState(
     val deleted: Boolean = false,
 )
 
+internal fun ProfileEditorUiState.editTarget(next: ProfileEditorUiState): ProfileEditorUiState {
+    val same = HostRules.target(serverUrl) == HostRules.target(next.serverUrl) &&
+        remotePath.trim().trim('/') == next.remotePath.trim().trim('/') && username.trim() == next.username.trim()
+    return if (same) next else next.copy(password = "", hasStoredPassword = false, testResults = null)
+}
+
 internal fun ProfileEditorUiState.matches(old: BackupProfile?) = old != null &&
     HostRules.target(old.serverUrl) == HostRules.target(serverUrl) &&
     old.remotePath.trim().trim('/') == remotePath.trim().trim('/') &&
@@ -132,9 +138,9 @@ class ProfileEditorViewModel @Inject constructor(
     // ------------------------------------------------------------- field updates (clear their error)
 
     fun onName(v: String) = _state.update { it.copy(name = v, nameError = null) }
-    fun onServerUrl(v: String) = _state.update { it.copy(serverUrl = v, urlError = null) }
-    fun onRemotePath(v: String) = _state.update { it.copy(remotePath = v, pathError = null) }
-    fun onUsername(v: String) = _state.update { it.copy(username = v, usernameError = null) }
+    fun onServerUrl(v: String) = _state.update { it.editTarget(it.copy(serverUrl = v, urlError = null)) }
+    fun onRemotePath(v: String) = _state.update { it.editTarget(it.copy(remotePath = v, pathError = null)) }
+    fun onUsername(v: String) = _state.update { it.editTarget(it.copy(username = v, usernameError = null)) }
     fun onPassword(v: String) = _state.update { it.copy(password = v, passwordError = null) }
     fun onAllowHttpLocal(v: Boolean) = _state.update { it.copy(allowHttpLocal = v, urlError = null) }
     fun onEncrypt(v: Boolean) = _state.update { it.copy(encrypt = v, encError = null) }

@@ -1,5 +1,6 @@
 package io.github.submark.feature.subscriptions.ui.edit
 
+import io.github.submark.core.data.service.canManageSharing
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -200,12 +201,16 @@ class SubscriptionEditViewModel @Inject constructor(
         options,
         combine(storedPhotos, startLocked, ::Pair),
         walletProblem,
-    ) { s, opts, (stored, locked), walletProblem ->
+        editId?.let(subscriptions::observe) ?: flowOf(null),
+    ) { s, opts, (stored, locked), walletProblem, current ->
         val form = s.form
         val fields = form?.let { SubscriptionFormLogic.applicableFields(opts.allFields, it.categoryId) }.orEmpty()
         SubscriptionEditUiState(
             isEdit = isEdit,
-            sharingId = s.base?.takeIf { opts.addForm.showSharing(it.isShared) }?.id,
+            sharingId = current?.takeIf {
+                it.canManageSharing() && opts.addForm.showSharing(it.isShared) &&
+                    (it.isShared || form?.kind != FormKind.WISHLIST)
+            }?.id,
             loading = !s.loaded,
             notFound = s.notFound,
             today = time.today(),

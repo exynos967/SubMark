@@ -262,7 +262,7 @@ private fun EditForm(state: SubscriptionEditUiState, form: SubscriptionForm, act
         if (form.kind != FormKind.LIFETIME) PaymentCard(state, form, errors, actions)
         if (form.kind == FormKind.LIFETIME && state.options.wallets.isNotEmpty()) LifetimeWalletCard(state, form, actions)
         if (form.kind == FormKind.BUNDLE && !state.isEdit) BundleCard(state, form, errors, actions)
-        state.sharingId?.takeIf { form.kind != FormKind.WISHLIST }?.let { id ->
+        state.sharingId?.let { id ->
             TextButton(onClick = { actions.navigate(io.github.submark.core.ui.navigation.SharedSettingsRoute(id)) }) {
                 Text(stringResource(R.string.subscriptions_detail_shared_title))
             }
