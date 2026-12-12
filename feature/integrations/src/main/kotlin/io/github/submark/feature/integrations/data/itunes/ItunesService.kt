@@ -1,8 +1,8 @@
 package io.github.submark.feature.integrations.data.itunes
 
 import io.github.submark.feature.integrations.data.mapFailureSafe
-import io.github.submark.feature.integrations.data.executeBounded
-import io.github.submark.feature.integrations.data.ResponseTooLarge
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json

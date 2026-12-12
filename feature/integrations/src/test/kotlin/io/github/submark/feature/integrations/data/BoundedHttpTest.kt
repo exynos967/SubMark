@@ -1,5 +1,8 @@
 package io.github.submark.feature.integrations.data
 
+import io.github.submark.core.data.network.LARGE_JSON_LIMIT
+import io.github.submark.core.data.network.ResponseTooLarge
+import io.github.submark.core.data.network.executeBounded
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
@@ -57,7 +60,7 @@ class BoundedHttpTest {
                     }
                 }
             }
-            val result = catchingFailure { factory.executeBounded(request, if (code == 200) 100 else CATALOG_LIMIT) }
+            val result = catchingFailure { factory.executeBounded(request, if (code == 200) 100 else LARGE_JSON_LIMIT) }
             assertThat(result.exceptionOrNull()).isInstanceOf(ResponseTooLarge::class.java)
             assertThat(input.size).isGreaterThan(100_000L)
             assertThat(closed).isTrue()

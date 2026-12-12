@@ -60,6 +60,9 @@ internal fun ApiBudgetForm.matches(old: ApiBudgetConfig?) =
     old != null && old.serviceType == serviceType && HostRules.target(old.baseUrl) == HostRules.target(baseUrl) &&
         old.userId.orEmpty().trim() == userId.orEmpty().trim()
 
+internal fun ApiBudgetForm.retainedSnapshot(old: ApiBudgetConfig?, storedKey: String?): String? =
+    old?.takeIf { matches(it) && (apiKey.isBlank() || apiKey.trim() == storedKey) }?.snapshotJson
+
 internal fun ServiceConnectionForm.matches(old: ServiceConnection?) =
     old != null && old.type == type && old.username.orEmpty().trim() == username.orEmpty().trim() &&
         HostRules.target(old.url, type != ServiceType.CLASH) == HostRules.target(url, type != ServiceType.CLASH)
@@ -128,8 +131,8 @@ class PanelRepository @Inject constructor(
             val clashing = apiBudgetDao.getAll().firstOrNull { it.serviceType == form.serviceType && it.id != form.id }
             if (clashing != null) throw DuplicateServiceTypeException(form.serviceType)
         }
-        val keepSnapshot = existing != null && form.matches(existing) &&
-            (form.apiKey.isBlank() || form.apiKey.trim() == budgetSecret(existing.id))
+        // Dropping the snapshot rotates both the month baseline and the notification scope.
+        val retained = form.retainedSnapshot(existing, existing?.let { budgetSecret(it.id) })
         val config = ApiBudgetConfig(
             id = existing?.id ?: newId(),
             name = form.name.trim(),
@@ -143,7 +146,7 @@ class PanelRepository @Inject constructor(
             enabled = form.enabled,
             lastUpdatedAt = existing?.lastUpdatedAt,
             lastError = existing?.lastError,
-            snapshotJson = existing?.takeIf { keepSnapshot }?.snapshotJson,
+            snapshotJson = retained,
             createdAt = existing?.createdAt ?: now,
         )
         if (!form.matches(existing)) secretStore.remove(SecretKeys.apiBudget(config.id))

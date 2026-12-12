@@ -1,8 +1,8 @@
 package io.github.submark.feature.integrations.data.rawg
 
 import io.github.submark.feature.integrations.data.mapFailureSafe
-import io.github.submark.feature.integrations.data.executeBounded
-import io.github.submark.feature.integrations.data.ResponseTooLarge
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.model.SecretKeys
 import kotlinx.coroutines.Dispatchers

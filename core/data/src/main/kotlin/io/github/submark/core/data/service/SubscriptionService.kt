@@ -108,6 +108,9 @@ class SubscriptionService @Inject internal constructor(
             new = reschedule(old, new, hasPayments)
             if (old.status == SubscriptionStatus.PAUSED && new.status == SubscriptionStatus.ACTIVE) new = activated(new)
             subscriptionDao.upsert(new)
+            if (old.kind == SubscriptionKind.WISHLIST && new.kind != SubscriptionKind.WISHLIST) {
+                priceMonitors.disable(id)
+            }
             tags.replaceLinks(id, draft.tagIds)
             customFields.writeValues(id, new.categoryId, draft.customFieldValues)
             applyPhotos(id, draft)

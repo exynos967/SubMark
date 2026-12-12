@@ -353,7 +353,7 @@ private fun RepositoryTab(state: IconPickerUiState, vm: IconPickerViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { vm.loadPack(repo, refresh = true) }) {
+                    TextButton(onClick = { vm.loadPack(repo) }) {
                         Text(stringResource(R.string.integrations_icon_repo_get))
                     }
                     TextButton(onClick = { vm.deleteRepo(repo) }) {

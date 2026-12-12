@@ -13,4 +13,6 @@ dependencies {
     implementation(libs.hilt.work)
     implementation(libs.androidx.activity.compose)
     ksp(libs.hilt.work.compiler)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

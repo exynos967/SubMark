@@ -1,6 +1,6 @@
 package io.github.submark.feature.integrations.data.icons
 
-import io.github.submark.feature.integrations.data.executeBounded
+import io.github.submark.core.data.network.executeBounded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl

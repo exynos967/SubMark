@@ -95,6 +95,29 @@ class CredentialScopeTest {
         assertFalse(draft.copy(serviceType = ApiServiceType.VAPI).matches(config))
     }
 
+    @Test fun budgetAlertScopeSurvivesRenamingButIsRotatedOnKeyAccountOrTargetChange() {
+        val date = java.time.LocalDate.of(2026, 12, 12)
+        val month = java.time.YearMonth.from(date)
+        val raw = BudgetSnapshot("PACKY", usedAmount = "20", dailySpentAmount = "12", fetchedAt = Instant.EPOCH)
+        val first = raw.withBaseline(null, month)
+        val config = ApiBudgetConfig("b", "budget", ApiServiceType.PACKY, url, "42",
+            snapshotJson = SnapshotCodec.encodeBudget(first), createdAt = Instant.EPOCH)
+        val draft = ApiBudgetForm("b", "budget", ApiServiceType.PACKY, "same", url, "42", "USD", null, null, 90, true)
+        val limit = java.math.BigDecimal.TEN
+        val computation = BudgetComputation.compute(raw, limit, limit, 90)
+        val sent = computation.alerts("b", date, 90, first.alertScope).map { it.marker }.toSet()
+        fun pending(form: ApiBudgetForm): Int {
+            val previous = form.retainedSnapshot(config, "same")?.let(SnapshotCodec::decodeBudget)
+            val refreshed = raw.withBaseline(previous, month)
+            return computation.alerts("b", date, 90, refreshed.alertScope).count { it.shouldPost(sent::contains) }
+        }
+        assertEquals(0, pending(draft.copy(name = "rename", apiKey = "")))
+        assertEquals(0, pending(draft))
+        assertEquals(2, pending(draft.copy(userId = "43")))
+        assertEquals(2, pending(draft.copy(apiKey = "replacement")))
+        assertEquals(2, pending(draft.copy(baseUrl = "$url/new")))
+    }
+
     @Test fun aiUsesEffectiveEndpointAndProvider() {
         val provider = IntegrationSettings(aiProvider = AiProvider.OPENAI)
         val old = AiRecognitionService.identity(provider)

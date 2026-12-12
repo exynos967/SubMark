@@ -1,5 +1,8 @@
 package io.github.submark.core.data.currency
 
+import io.github.submark.core.data.network.JSON_LIMIT
+import io.github.submark.core.data.network.LARGE_JSON_LIMIT
+import io.github.submark.core.data.network.executeBounded
 import io.github.submark.core.model.RateProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,11 +32,11 @@ interface ExchangeRateSource {
 }
 
 internal abstract class HttpRateSource(private val client: OkHttpClient, protected val json: Json) : ExchangeRateSource {
-    protected suspend fun getJson(url: String): JsonObject = withContext(Dispatchers.IO) {
+    protected suspend fun getJson(url: String, limit: Long = JSON_LIMIT): JsonObject = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
+        client.executeBounded(request, limit).let { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            val body = response.body?.string() ?: throw IOException("empty body")
+            val body = response.body ?: throw IOException("empty body")
             try {
                 json.parseToJsonElement(body).jsonObject
             } catch (e: IllegalArgumentException) {
@@ -71,7 +74,7 @@ internal class FrankfurterSource(client: OkHttpClient, json: Json, private val b
     override suspend fun historical(date: LocalDate) = parse(getJson("$baseUrl/$date?from=USD"))
 
     override suspend fun range(from: LocalDate, to: LocalDate): List<RateSnapshot> {
-        val root = getJson("$baseUrl/$from..$to?from=USD")
+        val root = getJson("$baseUrl/$from..$to?from=USD", LARGE_JSON_LIMIT)
         val rates = root["rates"] as? JsonObject ?: throw IOException("missing rates")
         return rates.map { (day, values) ->
             val daily = values as? JsonObject ?: throw IOException("invalid daily rates")

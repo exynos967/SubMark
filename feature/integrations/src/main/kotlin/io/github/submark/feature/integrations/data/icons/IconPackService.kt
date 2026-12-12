@@ -1,9 +1,9 @@
 package io.github.submark.feature.integrations.data.icons
 
 import io.github.submark.feature.integrations.data.catchingFailure
-import io.github.submark.feature.integrations.data.CATALOG_LIMIT
-import io.github.submark.feature.integrations.data.executeBounded
-import io.github.submark.feature.integrations.data.ResponseTooLarge
+import io.github.submark.core.data.network.LARGE_JSON_LIMIT
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -71,7 +71,7 @@ class IconPackService @Inject constructor(
             return@withContext Result.failure(IconPackException(IconPackError.InvalidUrl))
         }
         val body = try {
-            client.executeBounded(Request.Builder().url(repo.url).get().build(), limit = CATALOG_LIMIT).let { resp ->
+            client.executeBounded(Request.Builder().url(repo.url).get().build(), limit = LARGE_JSON_LIMIT).let { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(IconPackException(IconPackError.Http(resp.code)))
                 resp.body ?: return@withContext Result.failure(IconPackException(IconPackError.Parse))
             }
@@ -83,7 +83,9 @@ class IconPackService @Inject constructor(
             return@withContext Result.failure(IconPackException(IconPackError.Network))
         }
         val pack = parse(body) ?: return@withContext Result.failure(IconPackException(IconPackError.Parse))
-        dao.recordFetch(repo.id, repo.url, time.now(), pack.icons.size)
+        if (dao.recordFetch(repo.id, repo.url, time.now(), pack.icons.size) == 0) {
+            return@withContext Result.failure(NoSuchElementException("Icon repository removed or changed"))
+        }
         Result.success(pack)
     }
 }

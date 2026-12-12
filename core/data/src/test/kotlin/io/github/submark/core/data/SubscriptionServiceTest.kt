@@ -43,6 +43,17 @@ class SubscriptionServiceTest {
 
     @After fun tearDown() = h.close()
 
+    @Test fun editingOutOfWishlistDisablesPriceMonitorButRenamingKeepsIt() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription(kind = SubscriptionKind.WISHLIST).copy(appStoreId = "42")))
+        val monitors = h.db.priceMonitorDao()
+        monitors.upsert(io.github.submark.core.model.PriceMonitor(id, true, "42", listOf("us")))
+        h.subscriptions.update(SubscriptionDraft(h.get(id).copy(name = "Renamed"))).orFail()
+        assertThat(monitors.get(id)?.enabled).isTrue()
+        h.subscriptions.update(SubscriptionDraft(h.get(id).copy(kind = SubscriptionKind.REGULAR))).orFail()
+        assertThat(h.get(id).kind).isEqualTo(SubscriptionKind.REGULAR)
+        assertThat(monitors.get(id)?.enabled).isFalse()
+    }
+
     @Test fun pastStartWithoutHistory_nextIsFirstOccurrenceFromToday() = runTest {
         val id = h.create(SubscriptionDraft(h.subscription(start = LocalDate.of(2026, 1, 31))))
         val sub = h.get(id)

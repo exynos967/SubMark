@@ -1,8 +1,8 @@
 package io.github.submark.feature.integrations.panel.data
 
-import io.github.submark.feature.integrations.data.executeBounded
-import io.github.submark.feature.integrations.data.ResponseTooLarge
-import io.github.submark.feature.integrations.data.HttpPayload
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
+import io.github.submark.core.data.network.HttpPayload
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

@@ -122,11 +122,11 @@ class PopularRepositoriesViewModel @Inject constructor(
             try {
                 val editing = form.editing
                 val repo = if (editing != null) {
-                    editing.copy(
+                    service.updateRepository(editing.copy(
                         name = name,
                         url = url,
                         description = form.description.trim().takeIf { it.isNotEmpty() },
-                    ).also { service.updateRepository(it) }
+                    ))
                 } else {
                     service.addRepository(name, url, form.description.trim().takeIf { it.isNotEmpty() })
                 }

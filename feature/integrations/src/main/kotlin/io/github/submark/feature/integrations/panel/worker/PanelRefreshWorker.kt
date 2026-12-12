@@ -80,7 +80,7 @@ class PanelRefreshWorker @AssistedInject constructor(
             snapshot, config.monthlyBudget, config.dailyBudget, config.alertThreshold,
             config.currencyCode, currencies.converter(), java.time.YearMonth.from(date),
         )
-        val alerts = computation.alerts(config.id, date, config.alertThreshold)
+        val alerts = computation.alerts(config.id, date, config.alertThreshold, snapshot.alertScope)
         if (alerts.isEmpty()) return
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val notificationManager = NotificationManagerCompat.from(applicationContext)

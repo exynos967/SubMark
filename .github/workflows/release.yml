@@ -86,12 +86,10 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          if [[ "$GITHUB_EVENT_NAME" == "release" ]]; then
-            test "$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
-          else
-            refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
-            if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
-              echo "::error::Tag $TAG already exists; pick a new version"
+          refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if [[ "$GITHUB_EVENT_NAME" == "release" ]] || grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            if [[ "$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $TAG does not point to the requested commit"
               exit 1
             fi
           fi
@@ -155,6 +153,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: SubMark-${{ needs.check.outputs.name }}
+          overwrite: true
           path: dist/
           if-no-files-found: error
 
@@ -174,7 +173,38 @@ jobs:
           name: SubMark-${{ needs.check.outputs.name }}
           path: dist
 
-      - name: Verify artifact, version order and tag target
+      - name: Check published version codes
+        id: order
+        uses: actions/github-script@v7
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          CODE: ${{ needs.check.outputs.code }}
+        with:
+          script: |
+            const { TAG, CODE } = process.env
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 })
+            let complete = false
+            for (const release of releases) {
+              const assets = release.assets.filter(a => a.state === 'uploaded' && a.size > 0)
+              const own = release.tag_name === TAG
+              // Older attempts could upload their marker before all three APKs.
+              const names = new Set(assets.map(a => a.name))
+              const allApks = ['arm64-v8a', 'armeabi-v7a', 'x86_64'].every(abi =>
+                names.has('SubMark-' + TAG.replace(/^v/, '') + '-' + abi + '.apk')
+              )
+              for (const asset of assets) {
+                const match = /^versionCode-(\d+)\.txt$/.exec(asset.name)
+                if (!match) continue
+                const code = Number(match[1])
+                if (code > Number(CODE) || (!own && code === Number(CODE))) {
+                  throw new Error('versionCode ' + CODE + ' is not newer than ' + code)
+                }
+                if (own && allApks && names.has('SHA256SUMS.txt')) complete = true
+              }
+            }
+            core.setOutput('complete', complete)
+
+      - name: Verify artifact and tag target
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
@@ -185,16 +215,13 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS.txt)
           test "$(cat "dist/versionCode-$CODE.txt")" = "$CODE"
           repo="repos/$GITHUB_REPOSITORY"
-          highest=$(gh api --paginate "$repo/releases?per_page=100" \
-            --jq '.[].assets[] | select(.state == "uploaded") | .name' |
-            sed -nE 's/^versionCode-([0-9]+)\.txt$/\1/p' | sort -n | tail -1)
-          if (( CODE <= ${highest:-0} )); then
-            echo "::error::versionCode $CODE must exceed published versionCode $highest"
-            exit 1
-          fi
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            # Atomic create fails if another run or a user has already claimed this tag.
-            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+            if ! grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+              # A concurrent creator may win. Always verify the resulting commit below.
+              gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null ||
+                echo "Tag creation failed; checking the current target"
+            fi
           fi
           actual=$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)
           if [[ "$actual" != "$GITHUB_SHA" ]]; then
@@ -203,12 +230,33 @@ jobs:
           fi
 
       - name: Publish GitHub Release
+        if: steps.order.outputs.complete != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          files: dist/*
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           prerelease: ${{ needs.check.outputs.prerelease }}
           # Keep the notes the author wrote on a Release created in the web UI.
           generate_release_notes: ${{ github.event_name != 'release' }}
+
+      - name: Mark version complete after verifying all APKs
+        if: steps.order.outputs.complete != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          CODE: ${{ needs.check.outputs.code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          assets=$(gh api "$repo/releases/tags/$TAG" --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fxq "SubMark-${TAG#v}-$abi.apk" <<< "$assets"
+          done
+          grep -Fxq SHA256SUMS.txt <<< "$assets"
+          gh release upload "$TAG" "dist/versionCode-$CODE.txt" --repo "$GITHUB_REPOSITORY" --clobber

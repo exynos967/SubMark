@@ -42,6 +42,7 @@ object SnapshotCodec {
             put("v", JsonPrimitive(1))
             putStr("st", snapshot.serviceType)
             put("b", balances)
+            putStr("alertScope", snapshot.alertScope)
             putStr("usedQuota", snapshot.usedQuota?.toString())
             putStr("monthStartUsedQuota", snapshot.monthStartUsedQuota?.toString())
             putStr("baselineMonth", snapshot.baselineMonth)
@@ -92,6 +93,7 @@ object SnapshotCodec {
         BudgetSnapshot(
             serviceType = o.strKey("st") ?: return null,
             balances = balances,
+            alertScope = o.strKey("alertScope"),
             usedQuota = o.numLong("usedQuota"),
             monthStartUsedQuota = o.numLong("monthStartUsedQuota"),
             baselineMonth = o.strKey("baselineMonth"),

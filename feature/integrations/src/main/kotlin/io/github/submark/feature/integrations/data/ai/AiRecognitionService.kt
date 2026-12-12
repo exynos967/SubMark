@@ -2,8 +2,8 @@ package io.github.submark.feature.integrations.data.ai
 
 import io.github.submark.feature.integrations.data.catchingFailure
 import io.github.submark.feature.integrations.data.mapFailureSafe
-import io.github.submark.feature.integrations.data.executeBounded
-import io.github.submark.feature.integrations.data.ResponseTooLarge
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import io.github.submark.core.data.network.HostRules
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

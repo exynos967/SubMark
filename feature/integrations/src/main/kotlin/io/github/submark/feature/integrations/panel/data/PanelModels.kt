@@ -44,6 +44,8 @@ data class BudgetSnapshot(
     val serviceType: String,
     /** Balance info per currency (DeepSeek-style). */
     val balances: List<Balance> = emptyList(),
+    /** Opaque notification scope, rotated with the provider identity, never derived from secrets. */
+    val alertScope: String? = null,
     val usedQuota: Long? = null,
     val monthStartUsedQuota: Long? = null,
     val baselineMonth: String? = null,
@@ -93,11 +95,23 @@ data class BudgetSnapshot(
     )
 
     fun withBaseline(previous: BudgetSnapshot?, month: YearMonth): BudgetSnapshot {
-        val current = usedQuota ?: return this
-        val baseline = previous?.takeIf {
-            it.serviceType == serviceType && it.accountId == accountId && it.baselineMonth == month.toString()
-        }?.monthStartUsedQuota?.takeIf { it in 0..current } ?: current
-        return copy(monthStartUsedQuota = baseline, baselineMonth = month.toString())
+        val sameAccount = previous?.takeIf { it.serviceType == serviceType && it.accountId == accountId }
+        val scoped = copy(alertScope = sameAccount?.alertScope ?: io.github.submark.core.model.newId())
+        if (serviceType != "NEWAPI" && serviceType != "VAPI") return scoped
+
+        val prior = sameAccount?.takeIf { it.baselineMonth == month.toString() }
+        val current = usedQuota
+        if (current == null) {
+            // A remaining-quota-only response is not a reset of the cumulative counter.
+            if (prior?.usedQuota == null) return scoped
+            return scoped.copy(
+                usedQuota = prior.usedQuota, usedAmount = prior.usedAmount,
+                baselineMonth = prior.baselineMonth, monthStartUsedQuota = prior.monthStartUsedQuota,
+            )
+        }
+        val baseline = prior?.takeIf { it.usedQuota != null && current >= it.usedQuota }
+            ?.monthStartUsedQuota?.takeIf { it in 0..current } ?: current
+        return scoped.copy(monthStartUsedQuota = baseline, baselineMonth = month.toString())
     }
 
     fun monthlyUsage(month: YearMonth): BigDecimal? {
@@ -126,11 +140,12 @@ data class BudgetComputation(
 ) {
     val status get() = maxOf(monthlyStatus, dailyStatus)
 
-    fun alerts(id: String, date: LocalDate, threshold: Int): List<BudgetAlert> = buildList {
+    fun alerts(id: String, date: LocalDate, threshold: Int, scope: String? = null): List<BudgetAlert> = buildList {
         fun addAlert(period: String, stamp: String, level: BudgetStatus) {
             if (level == BudgetStatus.NORMAL) return
             val key = "$id|$period|$stamp"
-            add(BudgetAlert(key, period == "DAILY", level, "$key|WARNING|$threshold", "$key|OVER"))
+            val marker = if (scope == null) key else "$key|$scope"
+            add(BudgetAlert(key, period == "DAILY", level, "$marker|WARNING|$threshold", "$marker|OVER"))
         }
         addAlert("DAILY", date.toString(), dailyStatus)
         addAlert("MONTHLY", YearMonth.from(date).toString(), monthlyStatus)

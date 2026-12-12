@@ -1,6 +1,5 @@
-package io.github.submark.feature.integrations.data
+package io.github.submark.core.data.network
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -11,26 +10,17 @@ import okio.Buffer
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 
-internal const val CATALOG_LIMIT = 8L * 1024 * 1024
-internal class ResponseTooLarge(limit: Long) : IOException("Response exceeds $limit bytes")
-internal data class HttpPayload(val code: Int, val headers: Headers, val body: String?) {
+const val JSON_LIMIT = 2L * 1024 * 1024
+const val LARGE_JSON_LIMIT = 8L * 1024 * 1024
+
+class ResponseTooLarge(limit: Long) : IOException("Response exceeds $limit bytes")
+data class HttpPayload(val code: Int, val headers: Headers, val body: String?) {
     val isSuccessful get() = code in 200..299
 }
 
-internal inline fun <T> catchingFailure(block: () -> T): Result<T> = try {
-    Result.success(block())
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    Result.failure(e)
-}
-
-internal inline fun <T, R> Result<T>.mapFailureSafe(transform: (T) -> R): Result<R> =
-    catchingFailure { transform(getOrThrow()) }
-
-internal suspend fun Call.Factory.executeBounded(
+suspend fun Call.Factory.executeBounded(
     request: Request,
-    limit: Long = 2L * 1024 * 1024,
+    limit: Long = JSON_LIMIT,
     headersOnly: Boolean = false,
 ): HttpPayload = suspendCancellableCoroutine { continuation ->
     val call = newCall(request)

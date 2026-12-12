@@ -7,7 +7,7 @@ import io.github.submark.feature.integrations.data.icons.IconPackIcon
 import io.github.submark.feature.integrations.data.icons.IconPreview
 import io.github.submark.feature.integrations.data.icons.matchingIcons
 import io.github.submark.feature.integrations.ui.ai.AiRecognitionUiState
-import io.github.submark.feature.integrations.ui.iconpicker.SearchRequest
+import io.github.submark.feature.integrations.ui.iconpicker.LatestRequest
 import kotlinx.coroutines.Job
 import org.junit.Rule
 import org.junit.Test
@@ -45,16 +45,34 @@ class PickerStateTest {
     }
 
     @Test fun searchRejectsLateResponsesEvenAfterReturningToSameRegion() {
-        val request = SearchRequest()
-        val first = request.begin("a", "US")
+        val request = LatestRequest<Pair<String, String>>()
+        val first = request.begin("a" to "US")
         val job = Job()
         request.job = job
-        assertThat(request.matches(first, "a", "CN")).isFalse()
-        assertThat(request.matches(first, "b", "US")).isFalse()
-        val latest = request.begin("a", "US")
+        assertThat(request.matches(first, "a" to "CN")).isFalse()
+        assertThat(request.matches(first, "b" to "US")).isFalse()
+        val latest = request.begin("a" to "US")
         assertThat(job.isCancelled).isTrue()
-        assertThat(request.matches(first, "a", "US")).isFalse()
-        assertThat(request.matches(latest, "a", "US")).isTrue()
+        assertThat(request.matches(first, "a" to "US")).isFalse()
+        assertThat(request.matches(latest, "a" to "US")).isTrue()
+    }
+
+    @Test fun deletingOrSwitchingPacksInvalidatesLateResponses() {
+        val request = LatestRequest<String>()
+        val first = request.begin("a")
+        val job = Job()
+        request.job = job
+        val second = request.begin("b")
+        assertThat(job.isCancelled).isTrue()
+        assertThat(request.matches(first, "a")).isFalse()
+        assertThat(request.remove("a")).isFalse()
+        assertThat(request.matches(second, "b")).isTrue()
+        val secondJob = Job()
+        request.job = secondJob
+        assertThat(request.remove("b")).isTrue()
+        assertThat(secondJob.isCancelled).isTrue()
+        request.begin("b")
+        assertThat(request.matches(second, "b")).isFalse()
     }
 
     @Test fun cancelledPhotoLeavesNoPngAndConfirmationMovesOnlyOnce() {

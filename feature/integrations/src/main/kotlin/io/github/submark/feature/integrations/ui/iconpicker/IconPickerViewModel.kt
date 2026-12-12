@@ -19,7 +19,6 @@ import io.github.submark.core.ui.navigation.IconPickerRoute
 import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.integrations.R
 import io.github.submark.feature.integrations.data.CountryCatalog
-import io.github.submark.feature.integrations.data.icons.IconPack
 import io.github.submark.feature.integrations.data.icons.IconPackIcon
 import io.github.submark.feature.integrations.data.icons.IconPackService
 import io.github.submark.feature.integrations.data.icons.LocalIconStorage
@@ -88,23 +87,29 @@ val EMOJI_GRID: List<String> = (
         "☁️ 🌧 ❄️ 🌊 🌳 🌸 🍎 🍕 🍜 🍷 🥗 🧋 🧼 🪥 💉 🩹 🧠 👀 🦷"
     ).split(" ").filter { it.isNotEmpty() }
 
-internal class SearchRequest {
-    class Token(val query: String, val region: String)
-    private var current: Token? = null
+internal class LatestRequest<T> {
+    class Token<T>(val key: T)
+    private var current: Token<T>? = null
     var job: Job? = null
 
     fun reset() {
         current = null
         job?.cancel()
+        job = null
     }
 
-    fun begin(query: String, region: String): Token {
+    fun begin(key: T): Token<T> {
         reset()
-        return Token(query, region).also { current = it }
+        return Token(key).also { current = it }
     }
 
-    fun matches(token: Token, query: String, region: String) =
-        token === current && token.query == query && token.region == region
+    fun matches(token: Token<T>, key: T) = token === current && token.key == key
+
+    fun remove(key: T): Boolean {
+        if (current?.key != key) return false
+        reset()
+        return true
+    }
 }
 
 @HiltViewModel
@@ -132,8 +137,8 @@ class IconPickerViewModel @Inject constructor(
     private val resultCh = Channel<IconChoice>(Channel.BUFFERED)
     val result = resultCh.receiveAsFlow()
 
-    private val store = SearchRequest()
-    private val games = SearchRequest()
+    private val store = LatestRequest<Pair<String, String>>()
+    private val games = LatestRequest<Pair<String, String>>()
     private var regionChosen = false
     private var configJob: Job? = null
 
@@ -200,11 +205,11 @@ class IconPickerViewModel @Inject constructor(
     fun searchStore() {
         val s = local.value
         if (s.storeQuery.isBlank()) return
-        val token = store.begin(s.storeQuery, s.storeRegion)
+        val token = store.begin(s.storeQuery to s.storeRegion)
         set { copy(storeSearching = true, storeResults = emptyList(), storeSearched = false) }
         store.job = viewModelScope.launch {
-            val response = itunes.searchApps(token.query, token.region)
-            if (!store.matches(token, local.value.storeQuery, local.value.storeRegion)) return@launch
+            val response = itunes.searchApps(s.storeQuery, s.storeRegion)
+            if (!store.matches(token, local.value.storeQuery to local.value.storeRegion)) return@launch
             set { copy(storeSearching = false, storeResults = response.getOrNull().orEmpty(), storeSearched = true) }
             response.exceptionOrNull()?.let { messagesCh.send(SnackbarMessage(it.uiMessage())) }
         }
@@ -262,22 +267,28 @@ class IconPickerViewModel @Inject constructor(
         viewModelScope.launch {
             set { copy(repoLoading = true, repoError = null, showRepoAdd = false) }
             val repo = packs.add(name, url)
-            loadPack(repo, refresh = true)
+            loadPack(repo)
         }
     }
+
+    private val packLoad = LatestRequest<String>()
 
     fun deleteRepo(repo: IconRepository) {
+        if (packLoad.remove(repo.id)) {
+            set { copy(packs = emptyList(), repoLoading = false, repoError = null) }
+        }
         viewModelScope.launch {
             packs.delete(repo)
-            set { copy(packs = emptyList()) }
         }
     }
 
-    fun loadPack(repo: IconRepository, refresh: Boolean = false) {
-        viewModelScope.launch {
-            set { copy(repoLoading = true, repoError = null) }
-            packs.fetch(repo)
-                .onSuccess { pack -> set { copy(repoLoading = false, packs = pack.icons) } }
+    fun loadPack(repo: IconRepository) {
+        val token = packLoad.begin(repo.id)
+        set { copy(repoLoading = true, packs = emptyList(), repoError = null) }
+        packLoad.job = viewModelScope.launch {
+            val response = packs.fetch(repo)
+            if (!packLoad.matches(token, repo.id)) return@launch
+            response.onSuccess { pack -> set { copy(repoLoading = false, packs = pack.icons) } }
                 .onFailure { e -> set { copy(repoLoading = false, repoError = e.uiMessage()) } }
         }
     }
@@ -294,11 +305,11 @@ class IconPickerViewModel @Inject constructor(
     fun searchGames() {
         val s = local.value
         if (s.gamesQuery.isBlank()) return
-        val token = games.begin(s.gamesQuery, s.storeRegion)
+        val token = games.begin(s.gamesQuery to s.storeRegion)
         set { copy(gamesSearching = true, gamesResults = emptyList(), gamesSearched = false) }
         games.job = viewModelScope.launch {
-            val response = rawg.search(token.query)
-            if (!games.matches(token, local.value.gamesQuery, local.value.storeRegion)) return@launch
+            val response = rawg.search(s.gamesQuery)
+            if (!games.matches(token, local.value.gamesQuery to local.value.storeRegion)) return@launch
             set { copy(gamesSearching = false, gamesResults = response.getOrNull().orEmpty(), gamesSearched = true) }
             response.exceptionOrNull()?.let { messagesCh.send(SnackbarMessage(it.uiMessage())) }
         }
