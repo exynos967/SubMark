@@ -12,6 +12,7 @@ import io.github.submark.core.data.repository.CustomFieldRepository
 import io.github.submark.core.data.repository.TagRepository
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.TransactionRunner
+import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.data.seed.DataSeeder
 import io.github.submark.core.data.seed.SystemCategories
 import io.github.submark.core.data.service.PaymentService
@@ -60,6 +61,18 @@ class RecordingListener : SubscriptionChangeListener {
     }
 }
 
+class FakeSecrets : SecretStore {
+    val values = mutableMapOf<String, String>()
+    var clearFailure: Exception? = null
+    override suspend fun get(key: String) = values[key]
+    override suspend fun put(key: String, value: String) { values[key] = value }
+    override suspend fun remove(key: String) { values.remove(key) }
+    override suspend fun clear() {
+        clearFailure?.let { throw it }
+        values.clear()
+    }
+}
+
 /** Wires the data layer by hand over an in-memory database. */
 class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -84,11 +97,12 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
         payments, shared, settings, tx, notifier, time,
     )
     val seeder = DataSeeder(db.categoryDao(), db.paymentMethodDao(), db.currencyDao(), settings)
+    val secrets = FakeSecrets()
     val export = ExportService(
         db.categoryDao(), db.tagDao(), db.customFieldDao(), db.paymentMethodDao(), db.currencyDao(), db.walletDao(),
         db.subscriptionDao(), db.subscriptionExtrasDao(), db.paymentDao(), db.sharedDao(),
         db.priceMonitorDao(), db.popularRepositoryDao(), db.iconRepositoryDao(), db.apiBudgetDao(), db.serviceConnectionDao(),
-        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time,
+        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time, secrets,
     )
 
     fun close() = db.close()

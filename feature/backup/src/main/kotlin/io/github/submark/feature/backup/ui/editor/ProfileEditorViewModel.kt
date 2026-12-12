@@ -220,6 +220,10 @@ class ProfileEditorViewModel @Inject constructor(
                 scheduler.reconcile(context, dao.getProfiles())
                 _state.update { it.copy(saving = false, saved = true) }
                 snackbar.send(SnackbarMessage(UiText.res(R.string.backup_editor_saved)))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                snackbar.send(SnackbarMessage(UiText.res(R.string.backup_import_file_failed)))
             } finally {
                 _state.update { it.copy(saving = false) }
             }
@@ -275,6 +279,10 @@ class ProfileEditorViewModel @Inject constructor(
                 scheduler.cancel(context, id)
                 scheduler.reconcile(context, dao.getProfiles())
                 _state.update { it.copy(deleting = false, deleted = true) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                snackbar.send(SnackbarMessage(UiText.res(R.string.backup_import_file_failed)))
             } finally {
                 _state.update { it.copy(deleting = false) }
             }

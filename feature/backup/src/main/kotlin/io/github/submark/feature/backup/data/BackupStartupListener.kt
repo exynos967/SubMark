@@ -31,7 +31,7 @@ class BackupStartupListener @Inject constructor(
         }
         // Interrupted staged jobs for any profile get a chance to resume.
         dao.getUnfinishedJobs().forEach { job ->
-            profiles.firstOrNull { it.id == job.profileId }?.let { runCatching { runner.resumeIfInterrupted(it) } }
+            profiles.firstOrNull { it.id == job.profileId }?.let { runCatching { runner.resumeIfInterrupted(it, job.id) } }
         }
     }
 }

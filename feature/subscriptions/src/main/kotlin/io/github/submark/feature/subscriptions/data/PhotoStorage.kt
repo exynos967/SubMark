@@ -3,6 +3,7 @@ package io.github.submark.feature.subscriptions.data
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.submark.core.data.backup.safePhotoFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -17,12 +18,12 @@ class PhotoStorage @Inject constructor(@ApplicationContext private val context: 
 
     private val dir: File get() = File(context.filesDir, PHOTO_DIR)
 
-    fun file(fileName: String): File = File(dir, fileName)
+    fun file(fileName: String): File? = safePhotoFile(dir, fileName)
 
     /** Copies the picked image into private storage. Returns the new file name, or null when it could not be read. */
     suspend fun import(uri: Uri): String? = withContext(Dispatchers.IO) {
         val name = "${UUID.randomUUID()}.jpg"
-        val target = File(dir.apply { mkdirs() }, name)
+        val target = safePhotoFile(dir.apply { mkdirs() }, name) ?: return@withContext null
         try {
             val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
             input.use { source -> target.outputStream().use { source.copyTo(it) } }
@@ -37,7 +38,7 @@ class PhotoStorage @Inject constructor(@ApplicationContext private val context: 
     }
 
     suspend fun delete(fileNames: Collection<String>) = withContext(Dispatchers.IO) {
-        fileNames.forEach { File(dir, it).delete() }
+        fileNames.forEach { file(it)?.delete() }
     }
 
     companion object {

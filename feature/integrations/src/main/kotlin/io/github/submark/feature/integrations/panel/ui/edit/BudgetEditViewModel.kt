@@ -161,6 +161,10 @@ class BudgetEditViewModel @Inject constructor(
             } catch (e: DuplicateServiceTypeException) {
                 _state.value = _state.value.copy(saving = false)
                 _events.send(BudgetEditEvent.DuplicateType)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(BudgetEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(saving = false)
             }
@@ -177,6 +181,10 @@ class BudgetEditViewModel @Inject constructor(
                 repository.deleteBudget(id)
                 _state.value = _state.value.copy(deleting = false, completed = true)
                 _events.send(BudgetEditEvent.Saved)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(BudgetEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(deleting = false)
             }

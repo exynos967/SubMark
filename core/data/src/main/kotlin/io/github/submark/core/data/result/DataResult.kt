@@ -37,6 +37,7 @@ sealed interface DataError {
     data class UnsupportedCurrency(val currencyCode: String) : DataError
     /** The entity changed since the caller read it. */
     data object Stale : DataError
+    data class Storage(val message: String?) : DataError
     data class Network(val message: String?) : DataError
 }
 

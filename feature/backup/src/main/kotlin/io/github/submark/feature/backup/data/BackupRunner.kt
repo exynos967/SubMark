@@ -108,9 +108,10 @@ class BackupRunner @Inject constructor(
             val (root, rootError) = dav.rootUrl(profile)
             if (root == null) return finishWithoutJob(profile, BackupFailure.Dav(rootError!!))
 
-            var job = jobId?.let { id ->
-                dao.getUnfinishedJobs().firstOrNull { it.id == id }
-            } ?: BackupJob(
+            val interrupted = jobId?.let { id ->
+                dao.getUnfinishedJobs().firstOrNull { it.id == id && it.profileId == profile.id && it.kind == BackupJobKind.BACKUP }
+            }
+            var job = interrupted?.let { migrateLegacyPayload(it, time.now(), dao::upsertJob) } ?: BackupJob(
                 id = newId(), profileId = profile.id, kind = BackupJobKind.BACKUP,
                 phase = BackupJobPhase.PREPARING, startedAt = time.now(),
             )
@@ -431,10 +432,12 @@ class BackupRunner @Inject constructor(
     }
 
     /** Resumes an interrupted staged job for [profile] if one exists; otherwise runs fresh. */
-    suspend fun resumeIfInterrupted(profile: BackupProfile): Outcome? {
-        val job = dao.getUnfinishedJobs().firstOrNull { it.profileId == profile.id && it.kind == BackupJobKind.BACKUP } ?: return null
-        val staged = job.stagedPayloadPath?.let(::File)
-        return if (staged != null && staged.isFile) runBackup(profile, jobId = job.id) else null
+    suspend fun resumeIfInterrupted(profile: BackupProfile, jobId: String? = null): Outcome? {
+        val job = dao.getUnfinishedJobs().firstOrNull {
+            it.profileId == profile.id && it.kind == BackupJobKind.BACKUP && (jobId == null || it.id == jobId) &&
+                it.stagedPayloadPath?.let { path -> path.endsWith(".enc.bin") || File(path).isFile } == true
+        } ?: return null
+        return runBackup(profile, jobId = job.id)
     }
 
     // ------------------------------------------------------------------ helpers
@@ -469,4 +472,19 @@ class BackupRunner @Inject constructor(
 
         fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     }
+}
+
+/** Older versions persisted the encrypted upload path. Only plaintext can enter the pipeline. */
+internal suspend fun migrateLegacyPayload(job: BackupJob, now: Instant, save: suspend (BackupJob) -> Unit): BackupJob? {
+    val path = job.stagedPayloadPath?.takeIf { it.endsWith(".enc.bin") } ?: return job
+    val encrypted = File(path)
+    val plain = File(encrypted.parentFile, "payload-${job.id}.bin")
+    val migrated = if (plain.isFile) {
+        job.copy(stagedPayloadPath = plain.absolutePath)
+    } else {
+        job.copy(phase = BackupJobPhase.FAILED, finishedAt = now, stagedPayloadPath = null, error = "Missing staged plaintext")
+    }
+    save(migrated)
+    encrypted.delete()
+    return migrated.takeIf { it.phase != BackupJobPhase.FAILED }
 }

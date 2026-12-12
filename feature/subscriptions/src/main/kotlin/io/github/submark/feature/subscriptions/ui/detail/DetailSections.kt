@@ -71,6 +71,7 @@ import io.github.submark.core.ui.navigation.WalletActivityRoute
 import io.github.submark.core.ui.util.colorFromHex
 import io.github.submark.feature.subscriptions.R
 import io.github.submark.feature.subscriptions.data.PhotoStorage
+import io.github.submark.core.data.backup.safePhotoFile
 import java.io.File
 import java.math.BigDecimal
 
@@ -520,5 +521,5 @@ internal fun PhotosSection(photos: List<SubscriptionPhoto>, onOpen: (Subscriptio
     }
 }
 
-internal fun photoFile(context: android.content.Context, fileName: String): File =
-    File(File(context.filesDir, PhotoStorage.PHOTO_DIR), fileName)
+internal fun photoFile(context: android.content.Context, fileName: String): File? =
+    safePhotoFile(File(context.filesDir, PhotoStorage.PHOTO_DIR), fileName)

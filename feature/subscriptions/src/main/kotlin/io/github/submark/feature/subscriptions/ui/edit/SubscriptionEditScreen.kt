@@ -99,6 +99,7 @@ import io.github.submark.feature.subscriptions.data.PhotoStorage
 import io.github.submark.feature.subscriptions.ui.common.IconResultEffect
 import io.github.submark.feature.subscriptions.ui.common.TagPickerSheet
 import io.github.submark.feature.subscriptions.ui.common.toUiText
+import io.github.submark.core.data.backup.safePhotoFile
 import java.io.File
 import java.time.LocalDate
 import io.github.submark.core.ui.R as UiR
@@ -882,7 +883,7 @@ private fun PhotosSection(photos: List<FormPhoto>, actions: EditActions) {
         items(photos, key = { it.fileName }) { photo ->
             Box(Modifier.size(88.dp)) {
                 AsyncImage(
-                    model = File(dir, photo.fileName),
+                    model = safePhotoFile(dir, photo.fileName),
                     contentDescription = stringResource(R.string.subscriptions_edit_photo),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),

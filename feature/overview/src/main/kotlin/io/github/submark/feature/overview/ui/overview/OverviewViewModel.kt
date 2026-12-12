@@ -379,6 +379,7 @@ fun io.github.submark.core.data.result.DataError.toOverviewUiText(): io.github.s
         io.github.submark.core.ui.format.UiText.res(R.string.overview_error_unsupported_currency, currencyCode)
     io.github.submark.core.data.result.DataError.Stale ->
         io.github.submark.core.ui.format.UiText.res(R.string.overview_error_stale)
+    is io.github.submark.core.data.result.DataError.Storage -> io.github.submark.core.ui.format.UiText.res(io.github.submark.core.ui.R.string.ui_error_title)
     is io.github.submark.core.data.result.DataError.Network ->
         io.github.submark.core.ui.format.UiText.res(R.string.overview_error_network)
 }

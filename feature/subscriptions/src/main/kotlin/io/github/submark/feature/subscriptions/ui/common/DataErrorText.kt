@@ -15,6 +15,7 @@ fun DataError.toUiText(): UiText = when (this) {
     is DataError.RateUnavailable -> UiText.res(R.string.subscriptions_error_rate_unavailable, currencyCode)
     is DataError.UnsupportedCurrency -> UiText.res(R.string.subscriptions_error_unsupported_currency, currencyCode)
     DataError.Stale -> UiText.res(R.string.subscriptions_error_stale)
+    is DataError.Storage -> io.github.submark.core.ui.format.UiText.res(io.github.submark.core.ui.R.string.ui_error_title)
     is DataError.Network -> UiText.res(R.string.subscriptions_error_network)
 }
 
