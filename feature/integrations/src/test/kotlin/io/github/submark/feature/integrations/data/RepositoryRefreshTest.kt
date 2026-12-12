@@ -49,7 +49,7 @@ class RepositoryRefreshTest {
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .code(if (unavailable) 503 else 200).message("test").body(body.toResponseBody()).build()
     }.build()
-    private val service = PopularService(context, db.popularRepositoryDao(), client, SystemTimeProvider())
+    private val service = PopularService(context, db.popularRepositoryDao(), client, SystemTimeProvider(context))
 
     @After fun close() {
         resume.countDown()
@@ -87,7 +87,7 @@ class RepositoryRefreshTest {
     }
 
     @Test fun successfulResponseAfterIconRepositoryDeletionIsDiscarded() = runBlocking {
-        val packs = IconPackService(db.iconRepositoryDao(), client, Json, SystemTimeProvider())
+        val packs = IconPackService(db.iconRepositoryDao(), client, Json, SystemTimeProvider(context))
         val repo = packs.add("test", "https://example.org/icons")
         delayResponse = true
         val result = async { packs.fetch(repo) }

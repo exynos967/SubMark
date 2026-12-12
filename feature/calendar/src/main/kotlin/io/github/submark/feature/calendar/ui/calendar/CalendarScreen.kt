@@ -55,6 +55,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import io.github.submark.core.ui.component.RateNotice
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -78,8 +79,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -181,6 +180,7 @@ private fun CalendarScreen(
                 .padding(innerPadding),
         ) {
             if (scenario == null) return@Column
+            RateNotice(nativeState.unconvertedCount, nativeState.estimatedCount)
 
             // Mode tabs
             SegmentedTabs(
@@ -246,9 +246,9 @@ private fun CalendarScreen(
     }
 
     // Jump to date dialog
-    if (showJumpDialog) {
+    if (showJumpDialog && scenario != null) {
         val dialogState = rememberDatePickerState(
-            initialSelectedDateMillis = (scenario?.selectedDate ?: LocalDate.now())
+            initialSelectedDateMillis = scenario.selectedDate
                 .toEpochDay().let { it * 86_400_000L },
         )
         if (!LocalAppLocked.current) AlertDialog(
@@ -275,13 +275,13 @@ private fun CalendarScreen(
     }
 
     // Mark-paid dialog
-    nativeState.markTarget?.let { target ->
+    if (scenario != null) nativeState.markTarget?.let { target ->
         MarkPaidDialog(
             name = target.name,
             amountText = target.amount?.let { formatMoney(it, target.currencyCode, nativeState.currencySymbols[target.currencyCode]) }
                 ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
             dueDate = target.dueDate,
-            today = scenario?.today ?: LocalDate.now(),
+            today = scenario.today,
             onConfirm = onConfirmMarkPaid,
             onDismiss = onDismissMarkPaid,
         )
@@ -693,6 +693,7 @@ private fun TimelineRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = occ.subscription.name,
+                    modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -750,10 +751,8 @@ private fun TimelineRow(
             Spacer(Modifier.width(8.dp))
             Icon(
                 Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(20.dp)
-                    .semantics { contentDescription = "Mark as paid" },
+                contentDescription = stringResource(io.github.submark.core.ui.R.string.ui_mark_paid_confirm),
+                modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.outline,
             )
         }

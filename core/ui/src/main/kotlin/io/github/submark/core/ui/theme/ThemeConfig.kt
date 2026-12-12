@@ -15,7 +15,7 @@ enum class AppFontFamily { SYSTEM, SERIF, MONOSPACE, ROUNDED }
  * @param fontScale multiplier applied to every typography size.
  * @param lineSpacing multiplier applied to every line height.
  * @param followSystemFontScale false = ignore the system font size setting and use only [fontScale].
- * @param colorfulCards gradient subscription cards tinted by their accent color.
+ * @param colorfulCards subscription cards tinted by their accent color.
  */
 @Immutable
 data class ThemeConfig(

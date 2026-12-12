@@ -15,7 +15,7 @@ import io.github.submark.core.ui.navigation.SubscriptionDetailRoute
 import io.github.submark.core.ui.navigation.SubscriptionEditRoute
 import io.github.submark.core.ui.navigation.SubscriptionsRoute
 import io.github.submark.core.ui.navigation.TabDestination
-import io.github.submark.core.ui.navigation.WalletActivityRoute
+import io.github.submark.core.model.WalletTxnType
 import io.github.submark.core.ui.navigation.WalletManagementRoute
 import io.github.submark.core.ui.navigation.navigateBack
 import io.github.submark.core.ui.navigation.navigateToTab
@@ -33,9 +33,9 @@ fun NavGraphBuilder.overviewGraph(navController: NavController) {
                 onAddSubscription = { navController.navigate(SubscriptionEditRoute()) },
                 onSubscriptions = { navController.navigateToTab(SubscriptionsRoute) },
                 onAnalytics = { navController.navigateToTab(AnalyticsRoute) },
-                onWalletManagement = { navController.navigate(WalletManagementRoute) },
-                onWalletTopUp = { navController.navigate(WalletActivityRoute(it)) },
-                onWalletExpense = { navController.navigate(WalletActivityRoute(it)) },
+                onWalletManagement = { navController.navigate(WalletManagementRoute()) },
+                onWalletTopUp = { navController.navigate(WalletManagementRoute(it, WalletTxnType.TOP_UP.name)) },
+                onWalletExpense = { navController.navigate(WalletManagementRoute(it, WalletTxnType.EXPENSE.name)) },
                 onFinancialDetail = { navController.navigate(FinancialDetailRoute) },
                 onFinancialReport = { navController.navigate(FinancialReportPosterRoute) },
                 onPriceMonitor = { navController.navigate(io.github.submark.core.ui.navigation.PriceMonitorSettingsRoute) },

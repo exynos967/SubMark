@@ -35,7 +35,10 @@ import kotlinx.serialization.Serializable
 @Serializable data object CurrencyManagementRoute
 @Serializable data object HistoricalRatesRoute
 @Serializable data object PaymentMethodManagementRoute
-@Serializable data object WalletManagementRoute
+@Serializable data class WalletManagementRoute(
+    val actionWalletId: String? = null,
+    val actionType: String? = null,
+)
 /** [walletId] null = all wallets' activity. */
 @Serializable data class WalletActivityRoute(val walletId: String? = null)
 @Serializable data object BudgetSettingsRoute

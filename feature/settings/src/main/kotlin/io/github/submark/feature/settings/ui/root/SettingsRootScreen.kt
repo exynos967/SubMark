@@ -127,7 +127,7 @@ internal fun SettingsRootScreen(
             SettingsNavRow(stringResource(R.string.settings_manage_tags), { onNavigate(TagManagementRoute) }, icon = Icons.AutoMirrored.Rounded.Label)
             SettingsNavRow(stringResource(R.string.settings_manage_custom_fields), { onNavigate(CustomFieldManagementRoute) }, icon = Icons.Rounded.Tune)
             SettingsNavRow(stringResource(R.string.settings_payment_methods), { onNavigate(PaymentMethodManagementRoute) }, icon = Icons.Rounded.CreditCard)
-            SettingsNavRow(stringResource(R.string.settings_wallets), { onNavigate(WalletManagementRoute) }, icon = Icons.Rounded.AccountBalanceWallet)
+            SettingsNavRow(stringResource(R.string.settings_wallets), { onNavigate(WalletManagementRoute()) }, icon = Icons.Rounded.AccountBalanceWallet)
         }
         SettingsGroup(title = stringResource(R.string.settings_group_reminders_security)) {
             SettingsNavRow(

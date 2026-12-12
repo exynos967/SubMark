@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import io.github.submark.core.ui.component.RateNotice
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -65,6 +66,9 @@ fun SubscriptionAnalyticsScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    if (uiState.unconvertedCount > 0 || uiState.estimatedCount > 0) {
+                        item { RateNotice(uiState.unconvertedCount, uiState.estimatedCount) }
+                    }
                     // Lifecycle
                     item {
                         SectionCard(title = stringResource(R.string.analytics_detail_lifecycle_title)) {
@@ -73,7 +77,7 @@ fun SubscriptionAnalyticsScreen(
                                 DetailRow(
                                     stringResource(R.string.analytics_detail_subscribed_duration),
                                     if (days == 0L) stringResource(R.string.analytics_detail_subscribed_today)
-                                    else DateLabels.duration(sub.startDate, java.time.LocalDate.now()).asString(),
+                                    else DateLabels.duration(sub.startDate, uiState.today).asString(),
                                 )
                                 if (uiState.isLifetime) {
                                     DetailRow(
@@ -119,7 +123,7 @@ fun SubscriptionAnalyticsScreen(
                             SectionCard(title = stringResource(R.string.analytics_detail_payment_trend_title)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     val life = uiState.lifecycle
-                                    if (life == null || life.completedCycles == 0) {
+                                    if (life?.highest == null) {
                                         Text(
                                             stringResource(R.string.analytics_detail_no_payments),
                                             style = MaterialTheme.typography.bodyMedium,
@@ -169,7 +173,8 @@ fun SubscriptionAnalyticsScreen(
                                     uiState.lifecycle?.let { life ->
                                         DetailRow(
                                             stringResource(R.string.analytics_detail_theoretical),
-                                            formatMoney(life.theoryTotal, code),
+                                            life.theoryTotal?.let { formatMoney(it, code) }
+                                                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                                         )
                                         DetailRow(
                                             stringResource(R.string.analytics_detail_actual),

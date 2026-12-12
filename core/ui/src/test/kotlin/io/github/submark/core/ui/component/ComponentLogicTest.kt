@@ -7,12 +7,20 @@ import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
+import androidx.compose.ui.graphics.Color
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 
 class ComponentLogicTest {
+    @Test fun iconContrastUsesCompositeTileAndFallsBackOnBothThemes() {
+        assertThat(iconTint(Color.White, Color(0xfffafafa), Color.Black)).isEqualTo(Color.Black)
+        assertThat(iconTint(Color.Black, Color(0xff121212), Color.White)).isEqualTo(Color.White)
+        assertThat(iconTint(Color.Blue, Color.White, Color.Black)).isEqualTo(Color.Blue)
+        assertThat(iconTint(Color.White, Color.White, Color.White)).isEqualTo(Color.Black)
+    }
+
     private val today = LocalDate.of(2026, 3, 10)
     private val sub = Subscription(
         name = "x", price = BigDecimal.TEN, currencyCode = "USD", startDate = today.minusMonths(2),

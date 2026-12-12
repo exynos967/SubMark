@@ -50,6 +50,30 @@ class OccurrenceProjectorTest {
         status = PaymentStatus.SUCCESS, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 
+    @Test fun completedScheduleDoesNotReappearFromAnchor() {
+        assertThat(OccurrenceProjector.dueDates(sub(next = null), today, today.plusMonths(3))).isEmpty()
+    }
+
+    @Test fun missingHistoricalRateNeverFallsBackToScheduledPrice() {
+        val record = payment("s1", today, BigDecimal.TEN)
+        val rows = OccurrenceProjector.project(
+            listOf(sub(next = today)), listOf(record), today, today.plusMonths(1), "USD", converter,
+            paidAmount = { null },
+        )
+        assertThat(rows.getValue(today).single().amount).isNull()
+        assertThat(rows.getValue(today.plusMonths(1)).single().amount).isEqualTo(BigDecimal("9.99"))
+    }
+
+    @Test fun calendarUsesPaymentDayRateForActuals() {
+        val record = payment("s1", today, BigDecimal.TEN)
+        val historical = CurrencyConverter(mapOf("CNY" to BigDecimal("7")))
+        val rows = OccurrenceProjector.project(
+            listOf(sub(next = today)), listOf(record), today, today, "CNY", converter,
+            paidAmount = { historical.convert(it.amount, it.currencyCode, "CNY") },
+        )
+        assertThat(rows.getValue(today).single().amount).isEqualTo(BigDecimal("70"))
+    }
+
     // ---- Projection across a range ----
 
     @Test

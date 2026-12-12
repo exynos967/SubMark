@@ -17,7 +17,10 @@ import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
 import io.github.submark.core.ui.navigation.SubscriptionAnalyticsRoute
 import io.github.submark.feature.analytics.data.LifecycleNumbers
-import io.github.submark.feature.analytics.data.PaymentPoint
+import io.github.submark.feature.analytics.data.paymentPoints
+import io.github.submark.core.data.currency.CurrencyRepository
+import io.github.submark.core.data.repository.SubscriptionItem
+import io.github.submark.core.domain.ExpenseRates
 import io.github.submark.feature.analytics.data.lifecycleNumbers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +32,9 @@ import javax.inject.Inject
 
 data class SubscriptionAnalyticsUiState(
     val loading: Boolean = true,
+    val today: LocalDate = LocalDate.EPOCH,
+    val unconvertedCount: Int = 0,
+    val estimatedCount: Int = 0,
     val notFound: Boolean = false,
     val subscription: Subscription? = null,
     val isLifetime: Boolean = false,
@@ -54,6 +60,7 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     subscriptions: SubscriptionRepository,
     payments: PaymentService,
+    currencies: CurrencyRepository,
     time: TimeProvider,
 ) : ViewModel() {
 
@@ -62,27 +69,33 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
     val uiState: StateFlow<SubscriptionAnalyticsUiState> = combine(
         subscriptions.observeItem(route.subscriptionId),
         payments.observeForSubscription(route.subscriptionId),
-    ) { item, records ->
+        time.todayFlow(),
+        currencies.observeCurrencies(),
+    ) { item, records, today, _ ->
         val sub = item?.subscription ?: return@combine SubscriptionAnalyticsUiState(loading = false, notFound = true)
-        val today = time.today()
-        val success = records.filter { it.isExpense }
-        val points = success.map { PaymentPoint(it.paymentDate, it.amount) }
+        val rates = ExpenseRates.load(records, sub.currencyCode, currencies::historicalConverter)
+        val points = paymentPoints(records, rates)
+        val missing = points.count { it.amount == null } + if (item.ownPrice == null) 1 else 0
+        val estimated = records.count { it.isExpense && rates.estimated(it) }
 
         if (sub.kind == SubscriptionKind.LIFETIME) {
             val daysOwned = (today.toEpochDay() - sub.startDate.toEpochDay()).coerceAtLeast(1)
             SubscriptionAnalyticsUiState(
                 loading = false,
                 subscription = sub,
+                today = today,
+                unconvertedCount = missing,
+                estimatedCount = estimated,
                 isLifetime = true,
                 daysOwned = daysOwned,
-                dailyHoldingCost = CostCalculator.lifetimeDailyCost(sub.price, daysOwned),
+                dailyHoldingCost = item.dailyHoldingCost(daysOwned),
             )
         } else {
             val cycle = BillingCalculator.cycleLength(sub)
             // A shared subscription costs the user only their share.
             val price = item.ownPrice
             val monthly = if (price == null) null else cycle?.let { CostCalculator.monthly(price, it) }
-            val lifecycle = if (price == null) null else lifecycleNumbers(
+            val lifecycle = lifecycleNumbers(
                 payments = points,
                 startDate = sub.startDate,
                 today = today,
@@ -92,6 +105,9 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
             SubscriptionAnalyticsUiState(
                 loading = false,
                 subscription = sub,
+                today = today,
+                unconvertedCount = missing,
+                estimatedCount = estimated,
                 isLifetime = false,
                 lifecycle = lifecycle,
                 trialActive = sub.renewalType == RenewalType.TRIAL &&
@@ -108,3 +124,6 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionAnalyticsUiState())
 }
+
+internal fun SubscriptionItem.dailyHoldingCost(daysOwned: Long): BigDecimal? =
+    ownPrice?.let { CostCalculator.lifetimeDailyCost(it, daysOwned) }

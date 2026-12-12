@@ -1,6 +1,6 @@
 package io.github.submark.core.domain
 
-import io.github.submark.core.model.Category
+import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentKind
@@ -30,8 +30,13 @@ data class PaymentOccurrence(
 ) {
     val paid: Boolean get() = payment != null
 
+    val canMarkPaid: Boolean get() = subscription.canMarkPaid(date, paid)
+
     fun isOverdue(today: LocalDate): Boolean = scheduled && !paid && date < today
 }
+
+fun Subscription.canMarkPaid(date: LocalDate, paid: Boolean): Boolean =
+    !paid && renewalType != RenewalType.TRIAL && date == nextPaymentDate
 
 /** Pure computing for payment projections over a date range. */
 object PaymentProjection {
@@ -65,7 +70,7 @@ object PaymentProjection {
 
     /**
      * Build [PaymentOccurrence]s over [from]..[to] from actual payments + projected due dates.
-     * [converter] converts every amount to [defaultCode].
+     * [converter] converts forecasts and [paidAmount] converts actual payments to [defaultCode].
      * [includeChildren] controls future child schedules; independent payments always count.
      */
     fun project(
@@ -78,6 +83,7 @@ object PaymentProjection {
         converter: CurrencyConverter,
         userShares: Map<String, BigDecimal?> = emptyMap(),
         includeChildren: Boolean = false,
+        paidAmount: (PaymentRecord) -> Money? = { converter.convert(it.amount, it.currencyCode, defaultCode) },
     ): Report {
         val byDate = sortedMapOf<LocalDate, MutableList<PaymentOccurrence>>()
         val subscriptionById = subs.associateBy { it.id }
@@ -88,7 +94,7 @@ object PaymentProjection {
             .forEach { record ->
                 val sub = subscriptionById[record.subscriptionId] ?: return@forEach
                 if (sub.kind == SubscriptionKind.WISHLIST) return@forEach
-                val defaultAmount = converter.convert(record.amount, record.currencyCode, defaultCode)
+                val defaultAmount = paidAmount(record)
                 byDate.getOrPut(record.paymentDate) { mutableListOf() }.add(
                     PaymentOccurrence(
                         subscription = sub,
@@ -149,6 +155,8 @@ object PaymentProjection {
         return Report(byDate = byDate, paid = paidTotal(all), scheduled = scheduledTotal(all))
     }
 
+    fun windowEnd(periodEnd: LocalDate, today: LocalDate): LocalDate = maxOf(periodEnd, today.plusDays(7))
+
     /** All unpaid occurrences up to [today] + [windowDays] (including overdue ones). */
     fun comingUp(report: Report, today: LocalDate, windowDays: Int = 7): List<PaymentOccurrence> {
         val end = today.plusDays(windowDays.toLong())
@@ -166,7 +174,7 @@ object PaymentProjection {
             .filterKeys { it >= start && it <= today }
             .flatMap { (_, list) -> list }
             .filter { it.paid }
-            .sortedBy { it.date }
+            .sortedWith(compareByDescending<PaymentOccurrence> { it.date }.thenByDescending { it.payment?.createdAt })
     }
 
     /** Monthly paid totals for the trend chart. */

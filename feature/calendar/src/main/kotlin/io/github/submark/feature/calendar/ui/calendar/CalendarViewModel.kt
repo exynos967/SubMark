@@ -15,8 +15,10 @@ import io.github.submark.core.data.settings.CalendarMode
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.settings.TimelinePeriod
 import io.github.submark.core.data.time.TimeProvider
+import io.github.submark.core.domain.ExpenseRates
 import io.github.submark.core.model.Currency
 import io.github.submark.core.model.MarkTiming
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.ui.format.UiText
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -65,6 +68,8 @@ data class CalendarUiState(
     val currencySymbols: Map<String, String> = emptyMap(),
     val includeChildren: Boolean = false,
     val markTarget: MarkTarget? = null,
+    val unconvertedCount: Int = 0,
+    val estimatedCount: Int = 0,
     val hasSubscriptions: Boolean = true,
 )
 
@@ -89,18 +94,16 @@ class CalendarViewModel @Inject constructor(
     private data class Env(
         val settings: AppSettings,
         val scenario: CalendarScenario,
-        val mark: MarkTarget?,
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<CalendarUiState> = combine(
         settings.settings,
-        scenarioFlow,
-        markTargetFlow,
-    ) { s, scenario, mark -> Env(s, scenario ?: defaultScenario(s), mark) }
+        scenarioFlow.filterNotNull(),
+        ::Env,
+    )
         .flatMapLatest { env ->
             val (from, to) = env.scenario.range()
-            val today = time.today()
             combine(
                 subscriptions.observeAll(),
                 categories.observeAll(),
@@ -109,20 +112,22 @@ class CalendarViewModel @Inject constructor(
                 shared.observeUserShares(),
             ) { subs, cats, payList, (curList, converter), userShares ->
                 latestUserShares = userShares
-                buildState(env, today, subs, cats, payList, curList, converter, userShares)
+                buildState(env, subs, cats, payList, curList, converter, userShares)
             }
         }
+        .combine(markTargetFlow) { state, mark -> state.copy(markTarget = mark) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUiState())
 
     init {
         viewModelScope.launch {
             val first = settings.settings.first()
-            if (scenarioFlow.value == null) scenarioFlow.value = defaultScenario(first)
+            time.todayFlow().collect { today ->
+                scenarioFlow.value = scenarioFlow.value?.withToday(today) ?: defaultScenario(first, today)
+            }
         }
     }
 
-    private fun defaultScenario(s: AppSettings): CalendarScenario {
-        val today = time.today()
+    private fun defaultScenario(s: AppSettings, today: LocalDate): CalendarScenario {
         return CalendarScenario(
             mode = s.calendar.defaultMode,
             timelinePeriod = s.calendar.timelinePeriod,
@@ -132,9 +137,8 @@ class CalendarViewModel @Inject constructor(
         )
     }
 
-    private fun buildState(
+    private suspend fun buildState(
         env: Env,
-        today: LocalDate,
         subs: List<Subscription>,
         cats: List<io.github.submark.core.model.Category>,
         payList: List<PaymentRecord>,
@@ -145,7 +149,9 @@ class CalendarViewModel @Inject constructor(
         val s = env.settings
         val scenario = env.scenario
         val includeChildren = s.subscriptions.showChildSubscriptions
+        val rates = ExpenseRates.load(payList, s.money.defaultCurrencyCode, currencies::historicalConverter)
         val byDate = OccurrenceProjector.project(
+            paidAmount = rates::amount,
             subs = subs,
             payments = payList,
             from = scenario.range().first,
@@ -158,7 +164,7 @@ class CalendarViewModel @Inject constructor(
         )
         val agenda = byDate[scenario.selectedDate].orEmpty()
         val timeline = if (scenario.mode == CalendarMode.TIMELINE) {
-            timelineBuckets(byDate, today, scenario.timelinePeriod)
+            timelineBuckets(byDate, scenario.today, scenario.timelinePeriod)
         } else emptyList()
         return CalendarUiState(
             loading = false,
@@ -169,7 +175,8 @@ class CalendarViewModel @Inject constructor(
             defaultCurrencyCode = s.money.defaultCurrencyCode,
             currencySymbols = curList.associate { it.code to it.symbol },
             includeChildren = includeChildren,
-            markTarget = env.mark,
+            unconvertedCount = byDate.values.sumOf { rows -> rows.count { it.amount == null } },
+            estimatedCount = payList.count { it.isExpense && rates.estimated(it) },
             hasSubscriptions = subs.isNotEmpty(),
         )
     }
@@ -227,6 +234,7 @@ class CalendarViewModel @Inject constructor(
         viewModelScope.launch {
             val result: DataResult<io.github.submark.core.data.service.MarkPaidOutcome> = subscriptionService.markPaid(
                 id = target.subscriptionId,
+                expectedDueDate = target.dueDate,
                 newCycle = timing == MarkTiming.EARLY_NEW_CYCLE || timing == MarkTiming.OVERDUE_NEW_CYCLE,
             )
             when (result) {

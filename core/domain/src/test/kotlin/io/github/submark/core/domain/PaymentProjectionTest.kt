@@ -44,6 +44,57 @@ class PaymentProjectionTest {
         status = PaymentStatus.SUCCESS, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 
+    @Test fun onlyCurrentUnpaidNonTrialCanBeMarked() {
+        val sub = sub(next = today)
+        val due = PaymentOccurrence(sub, today, sub.price, scheduled = true)
+        assertThat(due.canMarkPaid).isTrue()
+        assertThat(due.copy(date = today.plusWeeks(1)).canMarkPaid).isFalse()
+        assertThat(due.copy(payment = payment(sub.id, today)).canMarkPaid).isFalse()
+        assertThat(due.copy(subscription = sub.copy(renewalType = io.github.submark.core.model.RenewalType.TRIAL)).canMarkPaid).isFalse()
+    }
+
+    @Test fun comingUpCrossesYearBoundaryWithoutIncreasingPeriodTotal() {
+        val end = LocalDate.of(2026, 12, 31)
+        val due = end.plusDays(7)
+        val report = PaymentProjection.project(
+            listOf(sub(next = due)), emptyList(), end, PaymentProjection.windowEnd(end, end), end, "USD", identity,
+        )
+        assertThat(PaymentProjection.comingUp(report, end).single().date).isEqualTo(due)
+        assertThat(report.between(end.withDayOfYear(1), end).scheduled).isEqualTo(BigDecimal.ZERO)
+        assertThat(PaymentProjection.windowEnd(end, today)).isEqualTo(end)
+    }
+
+    @Test fun historicalPaidAndCurrentForecastUseDifferentRates() {
+        val sub = sub(next = today.plusDays(1), price = BigDecimal.TEN)
+        val report = PaymentProjection.project(
+            listOf(sub), listOf(payment(sub.id, today, BigDecimal.TEN)), today, today.plusDays(1), today,
+            "CNY", CurrencyConverter(mapOf("CNY" to BigDecimal("8"))),
+            paidAmount = { CurrencyConverter(mapOf("CNY" to BigDecimal("7"))).convert(it.amount, it.currencyCode, "CNY") },
+        )
+        assertThat(report.paid).isEqualToIgnoringScale(BigDecimal("70"))
+        assertThat(report.scheduled).isEqualToIgnoringScale(BigDecimal("80"))
+    }
+
+    @Test fun recentFiveAreOrderedByDayThenCreationTime() {
+        val records = (1L..6L).map {
+            payment("s1", if (it == 6L) today.minusDays(1) else today).copy(createdAt = Instant.ofEpochSecond(it))
+        }
+        val report = PaymentProjection.project(listOf(sub()), records, today.minusWeeks(1), today, today, "USD", identity)
+        assertThat(PaymentProjection.recentPaid(report, today).take(5).map { it.payment?.createdAt?.epochSecond })
+            .containsExactly(5L, 4L, 3L, 2L, 1L).inOrder()
+    }
+
+    @Test fun budgetKeepsExactPercentAndClampsOnlyTheBar() {
+        val budget = BigDecimal("1000")
+        val normal = budgetUsage(BigDecimal("530"), budget)
+        assertThat(normal.percent.toPlainString()).isEqualTo("53")
+        assertThat(normal.progress).isEqualTo(0.53f)
+        val large = budgetUsage(BigDecimal("30000000000"), budget)
+        assertThat(large.percent.toPlainString()).isEqualTo("3000000000")
+        assertThat(large.progress).isEqualTo(1f)
+        assertThat(budgetUsage(BigDecimal("-10"), budget).progress).isEqualTo(0f)
+    }
+
     // ---- Occurrence projection ----
 
     @Test

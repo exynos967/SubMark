@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import io.github.submark.core.ui.component.RateNotice
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -122,6 +123,7 @@ fun AnalyticsScreen(
                         ) { mode ->
                             stringResource(if (mode == SpendingMode.SUBSCRIPTIONS) R.string.analytics_mode_subscriptions else R.string.analytics_mode_lifetime)
                         }
+                        RateNotice(uiState.unconvertedCount, uiState.estimatedCount)
                         uiState.rateProgress?.let { pct ->
                             Column {
                                 Text(
@@ -138,6 +140,9 @@ fun AnalyticsScreen(
 
                 val visibleComponents = uiState.components.filter { it.visible || it.id == AnalyticsComponent.FINANCIAL_OVERVIEW }
                 if (!uiState.hasAnyPayments) {
+                    if (uiState.annualBudget != null || uiState.budgetRateMissing) {
+                        item { OverviewSection(uiState, onPeriodChange, onFinancialDetail) }
+                    }
                     item {
                         EmptyState(
                             title = stringResource(R.string.analytics_empty_title),
@@ -234,14 +239,14 @@ private fun OverviewSection(
             if (uiState.budgetRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
             val budget = uiState.annualBudget
             if (budget != null && budget.signum() > 0) {
-                val pct = uiState.spentYearToDate.divide(budget, 4, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f)
+                val usage = io.github.submark.core.domain.budgetUsage(uiState.spentYearToDate, budget)
                 Column {
                     StatRow(
                         label = stringResource(R.string.analytics_overview_budget_usage),
-                        value = "${(pct * 100).toInt()}%",
+                        value = "${usage.percent.toPlainString()}%",
                     )
                     Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { usage.progress }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -338,6 +343,7 @@ private fun TrendSection(
 @Composable
 private fun HeatmapSection(uiState: AnalyticsUiState) {
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
+    val byDate = remember(uiState.heatmapCells) { uiState.heatmapCells.associateBy { it.date } }
     val levelLabels = listOf(
         stringResource(R.string.analytics_heatmap_level_none),
         stringResource(R.string.analytics_heatmap_level_low),
@@ -351,7 +357,7 @@ private fun HeatmapSection(uiState: AnalyticsUiState) {
                 selectedIndex = selectedIndex,
                 onSelect = { selectedIndex = it },
                 dayDescription = { day ->
-                    val cell = uiState.heatmapCells.firstOrNull { it.date == day.date }
+                    val cell = byDate[day.date]
                     "${DateLabels.formatDate(day.date)}: ${cell?.count ?: 0}, ${levelLabels[cell?.level?.level ?: 0]}"
                 },
             )
@@ -383,7 +389,7 @@ private fun CategorySection(
     uiState: AnalyticsUiState,
     onExpandedChange: (Boolean) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val expanded = uiState.categoryExpanded
     val symbol = uiState.currencySymbols[uiState.defaultCurrencyCode]
     SectionCard(title = stringResource(R.string.analytics_category_title)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,7 +434,7 @@ private fun CategorySection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (uiState.categoryShownCount > 7) {
-                    TextButton(onClick = { expanded = !expanded; onExpandedChange(expanded) }) {
+                    TextButton(onClick = { onExpandedChange(!expanded) }) {
                         Text(stringResource(if (expanded) R.string.analytics_category_collapse else R.string.analytics_category_expand))
                     }
                 }

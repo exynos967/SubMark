@@ -38,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import io.github.submark.core.ui.component.RateNotice
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -198,7 +199,7 @@ private fun OverviewScreen(
             amountText = target.amount?.let { formatMoney(it, target.currencyCode, uiState.currencySymbols[target.currencyCode]) }
                 ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
             dueDate = target.dueDate,
-            today = LocalDate.now(),
+            today = uiState.today,
             onConfirm = onConfirmMarkPaid,
             onDismiss = onDismissMarkPaid,
         )
@@ -350,7 +351,7 @@ internal fun OccurrenceRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(enabled = onMarkPaid != null) { onMarkPaid?.invoke() }
+            .clickable(enabled = occ.canMarkPaid && onMarkPaid != null) { onMarkPaid?.invoke() }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -424,7 +425,7 @@ internal fun OccurrenceRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!occ.paid && onMarkPaid != null) {
+        if (occ.canMarkPaid && onMarkPaid != null) {
             Spacer(Modifier.width(8.dp))
             Icon(
                 Icons.Rounded.CheckCircle,
@@ -465,6 +466,14 @@ private fun ModernBody(
         item {
             Spacer(Modifier.height(4.dp))
             SpendingModeSelector(selected = mode, onSelect = onSpendingModeSelect, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+
+        if (uiState.unconvertedCount > 0 || uiState.estimatedCount > 0) {
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    RateNotice(uiState.unconvertedCount, uiState.estimatedCount)
+                }
+            }
         }
 
         // Welcome / empty

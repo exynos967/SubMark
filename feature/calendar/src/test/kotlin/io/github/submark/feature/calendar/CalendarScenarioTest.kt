@@ -9,6 +9,18 @@ import java.time.LocalDate
 
 class CalendarScenarioTest {
 
+    @Test fun rolloverFollowsTodayButPreservesBrowsingAndJumpLeavesTimeline() {
+        val tomorrow = today.plusDays(1)
+        val timeline = scenario(mode = CalendarMode.TIMELINE).withToday(tomorrow)
+        assertThat(timeline.range().first).isEqualTo(tomorrow)
+        assertThat(timeline.selectedDate).isEqualTo(tomorrow)
+        val target = LocalDate.of(2027, 1, 15)
+        val jumped = timeline.jumpTo(target).withToday(tomorrow.plusDays(1))
+        assertThat(jumped.mode).isEqualTo(CalendarMode.MONTH)
+        assertThat(jumped.selectedDate).isEqualTo(target)
+        assertThat(jumped.range().first).isEqualTo(target.withDayOfMonth(1))
+    }
+
     private val today = LocalDate.of(2026, 10, 8)
 
     private fun scenario(
