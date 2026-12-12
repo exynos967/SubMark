@@ -1,5 +1,8 @@
 package io.github.submark.feature.integrations.data.itunes
 
+import io.github.submark.feature.integrations.data.mapFailureSafe
+import io.github.submark.feature.integrations.data.executeBounded
+import io.github.submark.feature.integrations.data.ResponseTooLarge
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -56,14 +59,16 @@ object ItunesParser {
 
     fun parseResults(body: String): List<ItunesResult>? = try {
         json.decodeFromString<ItunesResponse>(body).results
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         null
     }
 
     /** Maps lookup payload → price; mirrors [ItunesService.lookupPrice] rules. */
-    fun toAppPrice(body: String, region: String): Result<AppPrice> {
+    fun toAppPrice(body: String, region: String, expectedTrackId: Long): Result<AppPrice> {
         val results = parseResults(body) ?: return Result.failure(ItunesException(ItunesError.Parse))
-        val first = results.firstOrNull { it.trackId != null }
+        val first = results.firstOrNull { it.trackId == expectedTrackId }
             ?: return Result.failure(ItunesException(ItunesError.NoItems))
         val price = first.price
         val currency = first.currency
@@ -75,7 +80,7 @@ object ItunesParser {
                 region = region.uppercase(),
                 trackName = first.trackName ?: "",
                 price = BigDecimal.valueOf(price),
-                currency = currency,
+                currency = currency.uppercase(),
                 formattedPrice = first.formattedPrice,
             ),
         )
@@ -89,11 +94,15 @@ class ItunesService @Inject constructor(
 ) {
     private suspend fun get(url: okhttp3.HttpUrl): Result<String> = withContext(Dispatchers.IO) {
         try {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+            client.executeBounded(Request.Builder().url(url).get().build()).let { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(ItunesException(ItunesError.Network))
-                val body = resp.body?.string() ?: return@withContext Result.failure(ItunesException(ItunesError.Parse))
+                val body = resp.body ?: return@withContext Result.failure(ItunesException(ItunesError.Parse))
                 Result.success(body)
             }
+        } catch (e: ResponseTooLarge) {
+            Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(ItunesException(ItunesError.Network))
         }
@@ -107,7 +116,7 @@ class ItunesService @Inject constructor(
             .addQueryParameter("entity", "software")
             .addQueryParameter("limit", limit.toString())
             .build()
-        return get(url).mapCatching { ItunesParser.parseResults(it) ?: throw ItunesException(ItunesError.Parse) }
+        return get(url).mapFailureSafe { ItunesParser.parseResults(it) ?: throw ItunesException(ItunesError.Parse) }
     }
 
     /**
@@ -115,12 +124,14 @@ class ItunesService @Inject constructor(
      * Success carries [AppPrice]; failure carries [ItunesException] with one of [ItunesError].
      */
     suspend fun lookupPrice(appStoreId: String, region: String): Result<AppPrice> {
+        val trackId = appStoreId.toLongOrNull()?.takeIf { it > 0 }
+            ?: return Result.failure(ItunesException(ItunesError.NoItems))
         val url = "https://itunes.apple.com/lookup".toHttpUrl().newBuilder()
             .addQueryParameter("id", appStoreId)
             .addQueryParameter("country", region.lowercase())
             .build()
-        return get(url).mapCatching { body ->
-            ItunesParser.toAppPrice(body, region).getOrThrow()
+        return get(url).mapFailureSafe { body ->
+            ItunesParser.toAppPrice(body, region, trackId).getOrThrow()
         }
     }
 }

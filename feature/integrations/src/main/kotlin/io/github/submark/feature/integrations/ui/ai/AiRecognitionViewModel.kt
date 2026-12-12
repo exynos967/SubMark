@@ -18,6 +18,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -26,6 +27,8 @@ import javax.inject.Inject
 data class AiRecognitionUiState(
     /** Deep-linked / picked image waiting to be analyzed. */
     val imagePath: String? = null,
+    val requestId: Long = 0,
+    val analyzed: Boolean = false,
     val analyzing: Boolean = false,
     val results: List<RecognitionResult> = emptyList(),
     val selected: Set<Int> = emptySet(),
@@ -33,6 +36,18 @@ data class AiRecognitionUiState(
     val consumed: Int = 0,
     val error: UiText? = null,
 ) {
+    internal fun nextImage(path: String? = null) =
+        AiRecognitionUiState(imagePath = path, requestId = requestId + 1)
+
+    internal fun finish(id: Long, outcome: Result<List<RecognitionResult>>): AiRecognitionUiState {
+        if (id != requestId) return this
+        val items = outcome.getOrNull().orEmpty()
+        return copy(
+            analyzing = false, analyzed = outcome.isSuccess, results = items,
+            selected = items.indices.toSet(), consumed = 0, error = outcome.exceptionOrNull()?.uiMessage(),
+        )
+    }
+
     val remaining: List<Pair<Int, RecognitionResult>>
         get() = selected.sorted().drop(consumed).mapNotNull { i -> results.getOrNull(i)?.let { i to it } }
 }
@@ -53,8 +68,10 @@ class AiRecognitionViewModel @Inject constructor(
     private val messagesCh = Channel<SnackbarMessage>(Channel.BUFFERED)
     val messages = messagesCh.receiveAsFlow()
 
-    private val prefillCh = Channel<String>(Channel.BUFFERED)
-    val prefill = prefillCh.receiveAsFlow()
+    private val prefillCh = Channel<Pair<Long, String>>(Channel.BUFFERED)
+    val prefill = prefillCh.receiveAsFlow().mapNotNull { (id, json) ->
+        json.takeIf { id == state.value.requestId }
+    }
 
     init {
         if (!initialPath.isNullOrBlank()) {
@@ -62,38 +79,33 @@ class AiRecognitionViewModel @Inject constructor(
         }
     }
 
-    /** Photo picker result; the uri is copied to the cache first (stable path). */
+    private var request: kotlinx.coroutines.Job? = null
+
     fun onImagePicked(uri: Uri) {
-        viewModelScope.launch {
+        request?.cancel()
+        savedStateHandle.remove<String>("preview")
+        val next = state.value.nextImage()
+        _state.value = next
+        request = viewModelScope.launch {
             val path = service.importImage(uri)
+            if (state.value.requestId != next.requestId) return@launch
             if (path == null) {
                 messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_error_ai_image)))
                 return@launch
             }
             savedStateHandle["preview"] = path
-            _state.value = AiRecognitionUiState(imagePath = path)
+            _state.value = next.copy(imagePath = path)
         }
     }
 
     fun analyze(path: String) {
-        if (_state.value.analyzing) return
-        viewModelScope.launch {
-            _state.update { it.copy(analyzing = true, error = null) }
-            service.recognize(path)
-                .onSuccess { results ->
-                    _state.update {
-                        it.copy(
-                            analyzing = false,
-                            results = results,
-                            selected = results.indices.toSet(),
-                            consumed = 0,
-                            error = if (results.isEmpty()) UiText.res(R.string.integrations_ai_no_results) else null,
-                        )
-                    }
-                }
-                .onFailure { e ->
-                    _state.update { it.copy(analyzing = false, error = e.uiMessage()) }
-                }
+        val current = state.value
+        if (current.analyzing || path != current.imagePath) return
+        val next = current.nextImage(path).copy(analyzing = true)
+        _state.value = next
+        request = viewModelScope.launch {
+            val outcome = service.recognize(path)
+            _state.update { it.finish(next.requestId, outcome) }
         }
     }
 
@@ -119,7 +131,7 @@ class AiRecognitionViewModel @Inject constructor(
         val result = s.results.getOrNull(index) ?: return
         _state.update { it.copy(consumed = it.consumed + 1) }
         viewModelScope.launch {
-            prefillCh.send(json.encodeToString(SubscriptionPrefill.serializer(), result.toPrefill()))
+            prefillCh.send(s.requestId to json.encodeToString(SubscriptionPrefill.serializer(), result.toPrefill()))
         }
     }
 }

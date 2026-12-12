@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.share
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -48,7 +49,7 @@ class ShareImageActivity : Activity() {
                     this@ShareImageActivity,
                     aiToken = target,
                 )
-                runCatching { startActivity(launch) }
+                catchingFailure { startActivity(launch) }
             }
             finish()
         }
@@ -56,12 +57,12 @@ class ShareImageActivity : Activity() {
 
     private suspend fun copyToCache(context: android.content.Context, uri: Uri): String? =
         withContext(Dispatchers.IO) {
-            val dir = runCatching { SharedImages.directory(context.cacheDir) }.getOrNull() ?: return@withContext null
+            val dir = catchingFailure { SharedImages.directory(context.cacheDir) }.getOrNull() ?: return@withContext null
             val file = File(dir, "${newId()}.jpg")
-            runCatching {
+            catchingFailure {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     file.outputStream().use { input.copyTo(it) }
-                } ?: return@runCatching null
+                } ?: return@catchingFailure null
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeFile(file.path, bounds)
                 require(bounds.outWidth > 0 && bounds.outHeight > 0)

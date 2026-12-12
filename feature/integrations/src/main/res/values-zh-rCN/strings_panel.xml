@@ -65,7 +65,7 @@
     <string name="panel_budget_status_normal">正常</string>
     <string name="panel_budget_status_warning">接近预算</string>
     <string name="panel_budget_status_over">超出预算</string>
-    <string name="panel_budget_used_of_limit">已用 %1$s / 共 %2$s</string>
+    <string name="panel_budget_used_of_limit">累计已用 %1$s / 共 %2$s</string>
     <string name="panel_budget_remaining_month">本月剩余</string>
     <string name="panel_budget_remaining_today">今日剩余</string>
     <string name="panel_budget_usage_percent">已用月预算的 %1$d%%</string>
@@ -180,4 +180,6 @@
     <string name="panel_service_copy_url">复制 URL</string>
     <string name="panel_service_copied">已复制</string>
     <string name="panel_budget_base_url_invalid">请使用 HTTPS 或局域网 HTTP 地址，不能包含用户名、密码、查询参数或片段。</string>
+    <string name="panel_month_spent">本月已用：%1$s</string>
+    <string name="panel_rate_missing">缺少汇率，无法将 %1$s 换算为 %2$s</string>
 </resources>

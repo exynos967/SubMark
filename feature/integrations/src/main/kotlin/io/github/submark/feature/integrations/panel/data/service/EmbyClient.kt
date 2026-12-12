@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.data.service
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import io.github.submark.feature.integrations.panel.data.EmbySnapshot
 import io.github.submark.feature.integrations.panel.data.PanelFetchException
 import io.github.submark.feature.integrations.panel.data.PanelErrorReason
@@ -112,8 +113,8 @@ class EmbyClient @Inject constructor(private val http: PanelHttp) {
     }
 
     /** Emby dates come back as "2024-02-25T13:45:12.1234567Z" (up to 7 fractional digits). */
-    private fun parseEmbyDate(text: String): Instant? = runCatching { Instant.parse(text) }.getOrElse {
-        runCatching {
+    private fun parseEmbyDate(text: String): Instant? = catchingFailure { Instant.parse(text) }.getOrElse {
+        catchingFailure {
             val (main, rest) = text.split(".", limit = 2).let { it[0] to it.getOrElse(1) { "Z" } }
             val frac = rest.trimEnd('Z')
             Instant.parse("${main}.${frac.take(9).padEnd(9, '0')}Z")

@@ -65,7 +65,7 @@
     <string name="panel_budget_status_normal">Normal</string>
     <string name="panel_budget_status_warning">Near budget</string>
     <string name="panel_budget_status_over">Over budget</string>
-    <string name="panel_budget_used_of_limit">%1$s of %2$s</string>
+    <string name="panel_budget_used_of_limit">Lifetime usage: %1$s of %2$s</string>
     <string name="panel_budget_remaining_month">Remaining this month</string>
     <string name="panel_budget_remaining_today">Remaining today</string>
     <string name="panel_budget_usage_percent">%1$d%% of monthly budget</string>
@@ -181,4 +181,6 @@
     <string name="panel_service_copy_url">Copy URL</string>
     <string name="panel_service_copied">Copied</string>
     <string name="panel_budget_base_url_invalid">Use HTTPS or local HTTP without credentials, query parameters or fragments.</string>
+    <string name="panel_month_spent">Used this month: %1$s</string>
+    <string name="panel_rate_missing">Rate unavailable: cannot convert %1$s to %2$s</string>
 </resources>

@@ -102,7 +102,7 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
     val subscriptions = subscriptionService(db.subscriptionDao())
 
     fun subscriptionService(dao: SubscriptionDao) = SubscriptionService(
-        dao, db.paymentDao(), db.walletDao(), db.subscriptionExtrasDao(), tags, customFields,
+        dao, db.paymentDao(), db.walletDao(), db.priceMonitorDao(), db.subscriptionExtrasDao(), tags, customFields,
         payments, shared, settings, tx, notifier, time,
     )
     val seeder = DataSeeder(db.categoryDao(), db.paymentMethodDao(), db.currencyDao(), settings)

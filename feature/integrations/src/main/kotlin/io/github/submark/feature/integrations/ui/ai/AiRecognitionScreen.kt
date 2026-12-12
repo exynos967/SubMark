@@ -110,6 +110,10 @@ fun AiRecognitionScreen(
                 )
                 PickButton(onPickImage, onOpenSettings, Modifier.padding(16.dp))
             }
+            state.analyzed && state.results.isEmpty() -> Column(Modifier.padding(padding).fillMaxSize()) {
+                EmptyState(title = stringResource(R.string.integrations_ai_no_results), modifier = Modifier.weight(1f))
+                PickButton(onPickImage, onOpenSettings, Modifier.padding(16.dp))
+            }
             state.results.isEmpty() -> Column(Modifier.padding(padding).fillMaxSize()) {
                 coil.compose.AsyncImage(
                     model = java.io.File(requireNotNull(state.imagePath)),

@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -343,7 +344,7 @@ fun ServiceEditScreen(
                         value = "",
                     )
                     state.lastError?.let { reason ->
-                        val label = runCatching {
+                        val label = catchingFailure {
                             io.github.submark.feature.integrations.panel.data.PanelErrorReason.valueOf(reason)
                         }.getOrNull()?.let { r -> stringResource(r.messageRes()) } ?: reason
                         Text(

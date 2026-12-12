@@ -134,6 +134,8 @@ class PopularRepositoriesViewModel @Inject constructor(
                 service.loadCatalog(forceRefresh = true)
                 local.update { it.copy(form = RepoFormState()) }
                 messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_repo_saved, repo.name)))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 local.update { it.copy(form = it.form.copy(saving = false)) }
                 messagesCh.send(SnackbarMessage(e.uiMessage()))

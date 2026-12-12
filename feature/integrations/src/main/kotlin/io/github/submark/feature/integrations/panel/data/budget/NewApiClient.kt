@@ -59,7 +59,7 @@ class NewApiClient @Inject constructor(private val http: PanelHttp) {
         val root = http.json.parseToJsonElement(raw) as? JsonObject
             ?: throw PanelFetchException(PanelErrorReason.PARSE)
         val data = root["data"] as? JsonObject ?: throw PanelFetchException(PanelErrorReason.PARSE)
-        val usedQuota = data.longOrNull("used_quota")
+        val usedQuota = data.longOrNull("used_quota")?.takeIf { it >= 0 }
         val quotaRemaining = data.longOrNull("quota")
         val requestCount = data.longOrNull("request_count")
         if (usedQuota == null && quotaRemaining == null) throw PanelFetchException(PanelErrorReason.PARSE)
@@ -67,6 +67,7 @@ class NewApiClient @Inject constructor(private val http: PanelHttp) {
         val limitUsd = if (usedQuota != null && quotaRemaining != null) unitsToUsd(usedQuota + quotaRemaining) else null
         return BudgetSnapshot(
             serviceType = "NEWAPI",
+            usedQuota = usedQuota,
             usedAmount = usedUsd?.toPlainString(),
             limitAmount = limitUsd?.toPlainString(),
             currencyCode = "USD",

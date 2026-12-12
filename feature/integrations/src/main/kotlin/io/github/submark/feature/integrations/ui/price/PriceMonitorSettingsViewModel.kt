@@ -111,7 +111,6 @@ class PriceMonitorSettingsViewModel @Inject constructor(
     }
 
     fun runNow() {
-        PriceCheckWorker.schedule(context, true, state.value.intervalHours)
         androidx.work.OneTimeWorkRequestBuilder<PriceCheckWorker>()
             .setConstraints(
                 androidx.work.Constraints.Builder()
@@ -119,7 +118,11 @@ class PriceMonitorSettingsViewModel @Inject constructor(
                     .build(),
             )
             .build()
-            .also { androidx.work.WorkManager.getInstance(context).enqueue(it) }
+            .also {
+                androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                    PriceCheckWorker.IMMEDIATE, androidx.work.ExistingWorkPolicy.KEEP, it,
+                )
+            }
         viewModelScope.launch {
             messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_price_run_scheduled)))
         }

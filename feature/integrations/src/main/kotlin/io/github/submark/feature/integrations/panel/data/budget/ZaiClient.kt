@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.data.budget
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import io.github.submark.feature.integrations.panel.data.BudgetSnapshot
 import io.github.submark.feature.integrations.panel.data.PanelFetchException
 import io.github.submark.feature.integrations.panel.data.PanelErrorReason
@@ -96,7 +97,7 @@ class ZaiClient @Inject constructor(private val http: PanelHttp) {
         val subs = (subRoot?.get("data") as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
         val active = subs.firstOrNull { (it.str("status") ?: "VALID").equals("VALID", true) } ?: subs.firstOrNull()
         val planName = active?.str("productName")
-        val renewAt = active?.str("nextRenewTime")?.let { t -> runCatching { Instant.parse("${t}T00:00:00Z") }.getOrNull() }
+        val renewAt = active?.str("nextRenewTime")?.let { t -> catchingFailure { Instant.parse("${t}T00:00:00Z") }.getOrNull() }
 
         val snapshot = BudgetSnapshot(
             serviceType = "ZAI",

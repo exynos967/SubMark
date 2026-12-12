@@ -288,7 +288,9 @@ class SubscriptionServiceTest {
 
         val wish = h.create(SubscriptionDraft(h.subscription(kind = SubscriptionKind.WISHLIST, start = LocalDate.of(2026, 1, 1))))
         assertThat(h.get(wish).status).isEqualTo(SubscriptionStatus.PAUSED)
+        h.db.priceMonitorDao().upsert(io.github.submark.core.model.PriceMonitor(wish, true, "123", listOf("us")))
         h.subscriptions.activateWishlist(wish, toLifetime = false).orFail()
+        assertThat(h.db.priceMonitorDao().get(wish)?.enabled).isFalse()
         val activated = h.get(wish)
         assertThat(activated.kind).isEqualTo(SubscriptionKind.REGULAR)
         assertThat(activated.status).isEqualTo(SubscriptionStatus.ACTIVE)

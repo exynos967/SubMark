@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.data
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -41,6 +42,9 @@ object SnapshotCodec {
             put("v", JsonPrimitive(1))
             putStr("st", snapshot.serviceType)
             put("b", balances)
+            putStr("usedQuota", snapshot.usedQuota?.toString())
+            putStr("monthStartUsedQuota", snapshot.monthStartUsedQuota?.toString())
+            putStr("baselineMonth", snapshot.baselineMonth)
             putStr("ua", snapshot.usedAmount)
             putStr("la", snapshot.limitAmount)
             putStr("cc", snapshot.currencyCode)
@@ -61,7 +65,7 @@ object SnapshotCodec {
         return JsonObject(obj).toString()
     }
 
-    fun decodeBudget(text: String): BudgetSnapshot? = runCatching {
+    fun decodeBudget(text: String): BudgetSnapshot? = catchingFailure {
         val o = json.parseToJsonElement(text).jsonObject
         val balances = (o["b"] as? JsonArray)?.mapNotNull { el ->
             (el as? JsonObject)?.let { b ->
@@ -88,6 +92,9 @@ object SnapshotCodec {
         BudgetSnapshot(
             serviceType = o.strKey("st") ?: return null,
             balances = balances,
+            usedQuota = o.numLong("usedQuota"),
+            monthStartUsedQuota = o.numLong("monthStartUsedQuota"),
+            baselineMonth = o.strKey("baselineMonth"),
             usedAmount = o.strKey("ua"),
             limitAmount = o.strKey("la"),
             currencyCode = o.strKey("cc") ?: "USD",
@@ -138,7 +145,7 @@ object SnapshotCodec {
         return JsonObject(obj).toString()
     }
 
-    fun decodeService(text: String): ServiceSnapshot? = runCatching {
+    fun decodeService(text: String): ServiceSnapshot? = catchingFailure {
         val o = json.parseToJsonElement(text).jsonObject
         when (o.strKey("t")) {
             "clash" -> ClashSnapshot(
@@ -147,7 +154,7 @@ object SnapshotCodec {
                 downloadBytes = o.numLong("dl") ?: 0,
                 totalBytes = o.numLong("tot"),
                 expireAt = o.numLong("ex")?.let(Instant::ofEpochSecond),
-                fetchedAt = o.numLong("f")?.let(Instant::ofEpochSecond) ?: return@runCatching null,
+                fetchedAt = o.numLong("f")?.let(Instant::ofEpochSecond) ?: return@catchingFailure null,
             )
             "emby" -> EmbySnapshot(
                 serverName = o.strKey("sn"),

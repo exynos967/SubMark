@@ -20,6 +20,8 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.submark.core.data.time.TimeProvider
+import io.github.submark.core.data.currency.CurrencyRepository
+import io.github.submark.core.model.ApiBudgetConfig
 import io.github.submark.core.database.dao.ApiBudgetDao
 import io.github.submark.core.database.dao.ServiceConnectionDao
 import io.github.submark.core.ui.navigation.AppLaunchIntents
@@ -36,7 +38,7 @@ import java.util.concurrent.TimeUnit
  * Runs every 30 minutes (WorkManager's floor is 15); each item additionally gates on its own
  * `refreshIntervalMinutes` / enabled flag, so effectively an item refreshes at its configured
  * interval (rounded up to the 30-minute tick). Budget alerts are posted once per threshold
- * crossing per calendar month.
+ * crossing per day or calendar month.
  */
 @HiltWorker
 class PanelRefreshWorker @AssistedInject constructor(
@@ -45,6 +47,7 @@ class PanelRefreshWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val apiBudgetDao: ApiBudgetDao,
     private val serviceDao: ServiceConnectionDao,
+    private val currencies: CurrencyRepository,
     private val repository: PanelRepository,
     private val time: TimeProvider,
 ) : CoroutineWorker(appContext, params) {
@@ -52,7 +55,7 @@ class PanelRefreshWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val now = time.now()
         refreshServices(now.epochSecond)
-        refreshBudgets(now.epochSecond)
+        refreshBudgets()
         return Result.success()
     }
 
@@ -62,31 +65,24 @@ class PanelRefreshWorker @AssistedInject constructor(
             .forEach { repository.refreshService(it) }
     }
 
-    private suspend fun refreshBudgets(nowEpoch: Long) {
+    private suspend fun refreshBudgets() {
         apiBudgetDao.getAll()
             .filter { it.enabled }
             .forEach { config ->
                 val result = repository.refreshBudget(config)
-                result.onSuccess { snapshot -> maybeNotify(config.id, config.name, config.alertThreshold, snapshot, config.monthlyBudget, config.dailyBudget) }
+                result.onSuccess { snapshot -> maybeNotify(config, snapshot) }
             }
     }
-    /** Posts the alert only on a fresh crossing (normal → warning/over) within the current month. */
-    private suspend fun maybeNotify(
-        id: String,
-        name: String,
-        thresholdPercent: Int,
-        snapshot: BudgetSnapshot,
-        monthlyBudget: java.math.BigDecimal?,
-        dailyBudget: java.math.BigDecimal?,
-    ) {
-        val computation = BudgetComputation.compute(snapshot, monthlyBudget, dailyBudget, thresholdPercent)
-        if (computation.status == BudgetStatus.NORMAL) return
-        val monthKey = time.today().toString().take(7) // yyyy-MM
-        val markerKey = "budget_alert:${id}:$monthKey"
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val lastStatus = prefs.getString(markerKey, null)
-        if (lastStatus == computation.status.name || (computation.status == BudgetStatus.WARNING && lastStatus == BudgetStatus.OVER.name)) return
 
+    private suspend fun maybeNotify(config: ApiBudgetConfig, snapshot: BudgetSnapshot) {
+        val date = time.today()
+        val computation = BudgetComputation.compute(
+            snapshot, config.monthlyBudget, config.dailyBudget, config.alertThreshold,
+            config.currencyCode, currencies.converter(), java.time.YearMonth.from(date),
+        )
+        val alerts = computation.alerts(config.id, date, config.alertThreshold)
+        if (alerts.isEmpty()) return
+        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val notificationManager = NotificationManagerCompat.from(applicationContext)
         if (!notificationManager.areNotificationsEnabled()) return
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -94,21 +90,28 @@ class PanelRefreshWorker @AssistedInject constructor(
         ) return
 
         ensureChannel()
-        prefs.edit().putString(markerKey, computation.status.name).apply()
-        val title = applicationContext.getString(R.string.panel_alert_title, name)
-        val text = if (computation.status == BudgetStatus.OVER) {
-            applicationContext.getString(R.string.panel_alert_over)
-        } else {
-            applicationContext.getString(R.string.panel_alert_warning, thresholdPercent)
+        for (alert in alerts) {
+            if (!alert.shouldPost(prefs::contains)) continue
+            val period = if (alert.daily) {
+                R.string.panel_budget_daily_enabled
+            } else R.string.panel_budget_monthly
+            val title = applicationContext.getString(R.string.panel_alert_title, config.name) +
+                " · " + applicationContext.getString(period)
+            val text = if (alert.level == BudgetStatus.OVER) {
+                applicationContext.getString(R.string.panel_alert_over)
+            } else {
+                applicationContext.getString(R.string.panel_alert_warning, config.alertThreshold)
+            }
+            val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, config.id.hashCode()))
+                .setAutoCancel(true)
+                .build()
+            notifications.post(alert.key.hashCode(), notification)
+            prefs.edit().putBoolean(alert.marker, true).apply()
         }
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(io.github.submark.core.ui.R.drawable.ic_stat_submark)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(applicationContext, id.hashCode()))
-            .setAutoCancel(true)
-            .build()
-        notifications.post(id.hashCode(), notification)
     }
 
     private fun ensureChannel() {

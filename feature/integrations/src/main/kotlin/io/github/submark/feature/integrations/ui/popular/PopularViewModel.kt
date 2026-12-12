@@ -132,6 +132,8 @@ class PopularViewModel @Inject constructor(
                         SnackbarMessage(UiText.plural(R.plurals.integrations_popular_failed_repos, loaded.failures)),
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 local.update {
                     it.copy(

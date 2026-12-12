@@ -48,6 +48,7 @@ class SubscriptionService @Inject internal constructor(
     private val subscriptionDao: SubscriptionDao,
     private val paymentDao: PaymentDao,
     private val walletDao: WalletDao,
+    private val priceMonitors: io.github.submark.core.database.dao.PriceMonitorDao,
     private val extrasDao: SubscriptionExtrasDao,
     private val tags: TagRepository,
     private val customFields: CustomFieldRepository,
@@ -307,6 +308,7 @@ class SubscriptionService @Inject internal constructor(
             validate(converted)
             converted = applyInitialSchedule(converted, today, generateHistory = false)
             subscriptionDao.upsert(converted)
+            priceMonitors.disable(id)
             if (toLifetime) recordLifetimePurchase(converted, walletId)
         }
         if (result.isSuccess) notifier.notifyChanged(id)

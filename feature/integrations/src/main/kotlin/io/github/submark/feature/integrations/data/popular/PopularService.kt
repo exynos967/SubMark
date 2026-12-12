@@ -1,5 +1,9 @@
 package io.github.submark.feature.integrations.data.popular
 
+import io.github.submark.feature.integrations.data.catchingFailure
+import io.github.submark.feature.integrations.data.CATALOG_LIMIT
+import io.github.submark.feature.integrations.data.executeBounded
+import io.github.submark.feature.integrations.data.ResponseTooLarge
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.submark.core.database.dao.PopularRepositoryDao
@@ -61,7 +65,7 @@ class PopularService @Inject constructor(
 
     suspend fun clearCaches() {
         cacheDir().listFiles()?.forEach { it.delete() }
-        dao.getAll().forEach { dao.upsert(it.copy(lastFetchedAt = null, lastError = null)) }
+        dao.clearFetchState()
     }
 
     /** Fetches [url] and parses it; used both by "validate URL" and by refresh. */
@@ -70,12 +74,16 @@ class PopularService @Inject constructor(
             return@withContext Result.failure(CatalogFetchException(CatalogError.InvalidUrl))
         }
         val body = try {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+            client.executeBounded(Request.Builder().url(url).get().build(), limit = CATALOG_LIMIT).let { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(CatalogFetchException(CatalogError.Http(resp.code)))
                 }
-                resp.body?.string() ?: return@withContext Result.failure(CatalogFetchException(CatalogError.Parse))
+                resp.body ?: return@withContext Result.failure(CatalogFetchException(CatalogError.Parse))
             }
+        } catch (e: ResponseTooLarge) {
+            return@withContext Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             return@withContext Result.failure(CatalogFetchException(CatalogError.Network))
         }
@@ -92,7 +100,7 @@ class PopularService @Inject constructor(
             val age = Duration.ofMillis(System.currentTimeMillis() - file.lastModified())
             if (age > TTL) return null
         }
-        return runCatching { file.readText() }.getOrNull()
+        return catchingFailure { file.readText() }.getOrNull()
     }
 
     /**
@@ -116,20 +124,15 @@ class PopularService @Inject constructor(
             }
             fetchAndParse(repo.url)
                 .onSuccess { catalog ->
-                    catalogs.add(catalog)
-                    runCatching { cacheFile(repo.id).writeText(serialize(catalog)) }
-                    dao.upsert(
-                        repo.copy(
-                            lastFetchedAt = time.now(),
-                            entryCount = catalog.subscriptions.size,
-                            lastError = null,
-                        ),
-                    )
+                    if (dao.recordFetch(repo.id, repo.url, time.now(), catalog.subscriptions.size, null) == 1) {
+                        catalogs.add(catalog)
+                        catchingFailure { cacheFile(repo.id).writeText(serialize(catalog)) }
+                    }
                 }
                 .onFailure { e ->
                     failures++
-                    val message = (e as? CatalogFetchException)?.error?.let { it.toString() } ?: "Network"
-                    dao.upsert(repo.copy(lastError = message, lastFetchedAt = time.now()))
+                    val message = (e as? CatalogFetchException)?.error?.let { it.toString() } ?: if (e is ResponseTooLarge) "ResponseTooLarge" else "Network"
+                    dao.recordFetch(repo.id, repo.url, time.now(), null, message)
                 }
         }
         LoadedCatalog(CatalogParser.merge(catalogs), failures, repos.isEmpty())

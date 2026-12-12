@@ -6,6 +6,8 @@ import androidx.room.Upsert
 import io.github.submark.core.model.Currency
 import io.github.submark.core.model.HistoricalRate
 import kotlinx.coroutines.flow.Flow
+import java.math.BigDecimal
+import io.github.submark.core.model.RateProvider
 import java.time.Instant
 import java.time.LocalDate
 
@@ -19,6 +21,10 @@ interface CurrencyDao : BaseDao<Currency> {
 
     @Query("SELECT * FROM currencies WHERE code = :code")
     suspend fun get(code: String): Currency?
+
+    @Query("""UPDATE currencies SET usdRate = :rate, rateProvider = :provider, rateUpdatedAt = :now
+        WHERE code = :code AND rateMode = 'AUTO'""")
+    suspend fun updateAutoRate(code: String, rate: BigDecimal, provider: RateProvider, now: Instant): Int
 
     @Query("SELECT COUNT(*) FROM currencies")
     suspend fun count(): Int

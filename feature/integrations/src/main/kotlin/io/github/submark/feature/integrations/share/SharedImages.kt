@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.share
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
@@ -18,7 +19,7 @@ object SharedImages {
         return token
     }
 
-    fun consume(cache: File, token: String): File? = runCatching {
+    fun consume(cache: File, token: String): File? = catchingFailure {
         require(UUID.fromString(token).toString() == token)
         val dir = directory(cache)
         val pending = File(dir, "$token.pending")
@@ -27,7 +28,7 @@ object SharedImages {
         image.takeIf { pending.renameTo(it) && allowed(cache, it) }
     }.getOrNull()
 
-    fun allowed(cache: File, file: File): Boolean = runCatching {
+    fun allowed(cache: File, file: File): Boolean = catchingFailure {
         val dir = directory(cache)
         file.parentFile == dir && file.extension == "jpg" && file.isFile &&
             !Files.isSymbolicLink(file.toPath()) && file.canonicalFile.parentFile == dir.canonicalFile

@@ -85,11 +85,17 @@ class CurrencyRepository @Inject internal constructor(
         }
         if (found.isEmpty() && lastError != null) return DataResult.Failure(DataError.Network(lastError.message))
         val now = time.now()
-        val updated = targets.mapNotNull { c ->
-            found[c.code]?.let { (rate, provider) -> c.copy(usdRate = rate, rateProvider = provider, rateUpdatedAt = now) }
+        tx.run {
+            val current = dao.getAll().associateBy { it.code }
+            var updated = 0
+            for (target in targets) {
+                val (rate, provider) = found[target.code] ?: continue
+                // A manual quote edit may leave AUTO selected. Recheck inside the write transaction.
+                if (current[target.code] != target) continue
+                updated += dao.updateAutoRate(target.code, rate, provider, now)
+            }
+            updated
         }
-        dao.upsertAll(updated)
-        DataResult.Success(updated.size)
     }
 
     /** Current rate for [code] from the first provider that knows it, for the custom-currency form. */

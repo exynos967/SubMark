@@ -31,6 +31,19 @@ class PriceCheckTest {
         assertThat(stats.recordCount).isEqualTo(3)
     }
 
+    @Test fun currencyChangeStartsANewComparisonAndStatisticsGroup() {
+        val usd = record("10")
+        val eur = record("2").copy(currencyCode = "EUR")
+        assertThat(PriceCheck.dropPercent(usd, eur)).isNull()
+        val groups = io.github.submark.feature.integrations.ui.price.PriceMonitorUiState(
+            records = listOf(eur, usd, record("6")),
+        ).regionStats
+        assertThat(groups.map { it.key }).containsExactly("US|EUR", "US|USD")
+        val dollars = groups.single { it.currencyCode == "USD" }
+        assertThat(dollars.average).isEqualTo(BigDecimal("8.00"))
+        assertThat(dollars.lowest).isEqualTo(BigDecimal("6"))
+    }
+
     @Test
     fun `empty history yields no stats`() {
         assertThat(PriceCheck.stats("US", emptyList())).isNull()

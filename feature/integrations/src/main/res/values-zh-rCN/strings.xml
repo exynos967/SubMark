@@ -201,4 +201,5 @@
     <string name="integrations_icon_photo_saving">正在保存…</string>
     <string name="integrations_icon_photo_failed">照片保存失败</string>
     <string name="integrations_ai_confirm">确认上传此图片并识别</string>
+    <string name="integrations_error_too_large">响应内容超过大小限制</string>
 </resources>

@@ -6,10 +6,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.submark.core.data.settings.SettingsRepository
-import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.PriceMonitorDao
 import io.github.submark.core.database.dao.SubscriptionDao
-import io.github.submark.core.model.PriceCheckResult
 import io.github.submark.core.model.PriceMonitor
 import io.github.submark.core.model.PriceRecord
 import io.github.submark.core.model.Subscription
@@ -19,9 +17,8 @@ import io.github.submark.core.ui.navigation.PriceMonitorRoute
 import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.integrations.R
 import io.github.submark.feature.integrations.data.CountryCatalog
-import io.github.submark.feature.integrations.data.itunes.ItunesService
+import io.github.submark.feature.integrations.data.price.CheckPrice
 import io.github.submark.feature.integrations.data.price.PriceCheck
-import io.github.submark.feature.integrations.ui.common.uiMessage
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,18 +40,18 @@ data class PriceMonitorUiState(
     val showRegionPicker: Boolean = false,
     val collapsedRegions: Set<String> = emptySet(),
 ) {
-    /** Derived per-region statistics, newest-first records grouped by region. */
+    /** Never mix prices from different storefronts or currencies. */
     val regionStats: List<PriceCheck.RegionStats>
-        get() = records.groupBy { it.region }.mapNotNull { (region, recs) ->
-            PriceCheck.stats(region, recs)
+        get() = records.groupBy { it.region to it.currencyCode }.values.mapNotNull { recs ->
+            PriceCheck.stats(recs.first().region, recs)
         }
 
     /** Wishlist subscription with an App Store id — the only eligible target. */
     val eligible: Boolean
-        get() = subscription?.kind == SubscriptionKind.WISHLIST && !subscription?.appStoreId.isNullOrBlank()
+        get() = subscription?.kind == SubscriptionKind.WISHLIST && (subscription.appStoreId?.toLongOrNull() ?: 0) > 0
 
     val needsAppStoreId: Boolean
-        get() = subscription?.kind == SubscriptionKind.WISHLIST && subscription?.appStoreId.isNullOrBlank()
+        get() = subscription?.kind == SubscriptionKind.WISHLIST && !eligible
 }
 
 @HiltViewModel
@@ -62,9 +59,8 @@ class PriceMonitorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val subscriptionDao: SubscriptionDao,
     private val monitorDao: PriceMonitorDao,
-    private val itunes: ItunesService,
+    private val checkPrice: CheckPrice,
     private val settings: SettingsRepository,
-    private val time: TimeProvider,
 ) : ViewModel() {
 
     private val route = savedStateHandle.toRoute<PriceMonitorRoute>()
@@ -107,12 +103,12 @@ class PriceMonitorViewModel @Inject constructor(
         viewModelScope.launch {
             val sub = subscriptionDao.get(subscriptionId) ?: return@launch
             val appStoreId = sub.appStoreId
-            if (enabled && appStoreId.isNullOrBlank()) {
+            if (enabled && (sub.kind != SubscriptionKind.WISHLIST || (appStoreId?.toLongOrNull() ?: 0) <= 0)) {
                 messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_price_needs_app_store_id)))
                 return@launch
             }
             val existing = monitorDao.observe(subscriptionId).first()
-            val monitor = existing?.copy(enabled = enabled)
+            val monitor = existing?.copy(enabled = enabled, appStoreId = appStoreId.orEmpty())
                 ?: PriceMonitor(
                     subscriptionId = subscriptionId,
                     enabled = enabled,
@@ -148,46 +144,12 @@ class PriceMonitorViewModel @Inject constructor(
         if (checking.value) return
         viewModelScope.launch {
             checking.value = true
-            val monitor = monitorDao.observe(subscriptionId).first()
-            if (monitor == null || monitor.appStoreId.isBlank()) {
+            val outcome = try {
+                monitorDao.get(subscriptionId)?.let { checkPrice.run(it) }
+            } finally {
                 checking.value = false
-                messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_price_needs_app_store_id)))
-                return@launch
-            }
-            var succeeded = 0
-            var failed = 0
-            for (regionRaw in monitor.regions) {
-                val region = regionRaw.uppercase()
-                itunes.lookupPrice(monitor.appStoreId, region).fold(
-                    onSuccess = { price ->
-                        succeeded++
-                        monitorDao.upsertRecords(
-                            listOf(
-                                PriceRecord(
-                                    subscriptionId = subscriptionId,
-                                    region = region,
-                                    price = price.price,
-                                    currencyCode = price.currency,
-                                    formattedPrice = price.formattedPrice,
-                                    checkedAt = time.now(),
-                                ),
-                            ),
-                        )
-                    },
-                    onFailure = { failed++ },
-                )
-            }
-            monitorDao.upsert(
-                monitor.copy(
-                    lastCheckAt = time.now(),
-                    lastCheckResult = when {
-                        succeeded == 0 -> PriceCheckResult.FAILED
-                        failed > 0 -> PriceCheckResult.PARTIAL
-                        else -> PriceCheckResult.SUCCESS
-                    },
-                ),
-            )
-            checking.value = false
+            } ?: return@launch
+            val (succeeded, failed) = outcome
             messagesCh.send(
                 SnackbarMessage(
                     if (failed == 0) {

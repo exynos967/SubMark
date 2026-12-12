@@ -107,8 +107,7 @@ class PanelRepository @Inject constructor(
         val safe = row.redacted()
         if (safe.url != row.url) {
             secretStore.put(SecretKeys.serviceUrl(id), row.url)
-            serviceDao.update(safe)
-            return row
+            return row.takeIf { serviceDao.redactUrl(id, row.url, safe.url) == 1 }
         }
         val url = secretStore.get(SecretKeys.serviceUrl(id)) ?: return row
         return row.copy(url = url).takeIf { it.redacted().url == row.url } ?: row
@@ -129,6 +128,8 @@ class PanelRepository @Inject constructor(
             val clashing = apiBudgetDao.getAll().firstOrNull { it.serviceType == form.serviceType && it.id != form.id }
             if (clashing != null) throw DuplicateServiceTypeException(form.serviceType)
         }
+        val keepSnapshot = existing != null && form.matches(existing) &&
+            (form.apiKey.isBlank() || form.apiKey.trim() == budgetSecret(existing.id))
         val config = ApiBudgetConfig(
             id = existing?.id ?: newId(),
             name = form.name.trim(),
@@ -142,7 +143,7 @@ class PanelRepository @Inject constructor(
             enabled = form.enabled,
             lastUpdatedAt = existing?.lastUpdatedAt,
             lastError = existing?.lastError,
-            snapshotJson = existing?.takeIf(form::matches)?.snapshotJson,
+            snapshotJson = existing?.takeIf { keepSnapshot }?.snapshotJson,
             createdAt = existing?.createdAt ?: now,
         )
         if (!form.matches(existing)) secretStore.remove(SecretKeys.apiBudget(config.id))
@@ -204,13 +205,11 @@ class PanelRepository @Inject constructor(
     }
 
     suspend fun setBudgetEnabled(id: String, enabled: Boolean) {
-        val config = apiBudgetDao.get(id) ?: return
-        updateBudget(config, config.copy(enabled = enabled))
+        apiBudgetDao.setEnabled(id, enabled)
     }
 
     suspend fun setServiceEnabled(id: String, enabled: Boolean) {
-        val connection = getService(id) ?: return
-        updateService(connection, connection.copy(enabled = enabled))
+        serviceDao.setEnabled(id, enabled)
     }
 
     /** Fetches the provider payload for [config] and persists the snapshot (or the error). */
@@ -221,25 +220,27 @@ class PanelRepository @Inject constructor(
         }
         if (key.isNullOrBlank()) {
             val err = PanelFetchException(PanelErrorReason.MISSING_CONFIG)
-            recordBudgetError(config, err)
+            recordBudgetError(config, key, err)
             return Result.failure(err)
         }
         return try {
-            val snapshot = fetchBudgetSnapshot(config, key)
-            updateBudget(config, config.copy(
+            val snapshot = fetchBudgetSnapshot(config, key).withBaseline(
+                config.snapshotJson?.let(SnapshotCodec::decodeBudget), java.time.YearMonth.from(time.today()),
+            )
+            if (!updateBudget(config, key, config.copy(
                 snapshotJson = SnapshotCodec.encodeBudget(snapshot),
                 lastUpdatedAt = snapshot.fetchedAt,
                 lastError = null,
-            ))
+            ))) return Result.failure(PanelFetchException(PanelErrorReason.MISSING_CONFIG))
             Result.success(snapshot)
         } catch (e: PanelFetchException) {
-            recordBudgetError(config, e)
+            recordBudgetError(config, key, e)
             Result.failure(e)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             val err = PanelFetchException(PanelErrorReason.UNKNOWN, e.message, e)
-            recordBudgetError(config, err)
+            recordBudgetError(config, key, err)
             Result.failure(err)
         }
     }
@@ -295,7 +296,7 @@ class PanelRepository @Inject constructor(
         }
         return try {
             val snapshot = fetchServiceSnapshot(connection, password, key)
-            updateService(connection, connection.copy(
+            if (!updateService(connection, password, key, connection.copy(
                 snapshotJson = when (snapshot) {
                     is ClashSnapshot -> SnapshotCodec.encodeClash(snapshot)
                     is EmbySnapshot -> SnapshotCodec.encodeEmby(snapshot)
@@ -305,16 +306,16 @@ class PanelRepository @Inject constructor(
                     is EmbySnapshot -> snapshot.fetchedAt
                 },
                 lastError = null,
-            ))
+            ))) return Result.failure(PanelFetchException(PanelErrorReason.MISSING_CONFIG))
             Result.success(snapshot)
         } catch (e: PanelFetchException) {
-            recordServiceError(connection, e)
+            recordServiceError(connection, password, key, e)
             Result.failure(e)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             val err = PanelFetchException(PanelErrorReason.UNKNOWN, e.message, e)
-            recordServiceError(connection, err)
+            recordServiceError(connection, password, key, err)
             Result.failure(err)
         }
     }
@@ -367,20 +368,26 @@ class PanelRepository @Inject constructor(
     }
 
     // Never let an in-flight response restore a previous target under newly saved credentials.
-    private suspend fun updateBudget(before: ApiBudgetConfig, after: ApiBudgetConfig) = credentials.withLock {
-        if (apiBudgetDao.get(before.id) == before) apiBudgetDao.update(after)
+    private suspend fun updateBudget(before: ApiBudgetConfig, key: String?, after: ApiBudgetConfig) = credentials.withLock {
+        budgetSecret(before.id) == key && apiBudgetDao.refreshIfCurrent(before, after)
     }
 
-    private suspend fun updateService(before: ServiceConnection, after: ServiceConnection) = credentials.withLock {
-        if (loadService(before.id) == before) serviceDao.update(after.redacted())
+    private suspend fun updateService(
+        before: ServiceConnection,
+        password: String?,
+        key: String?,
+        after: ServiceConnection,
+    ) = credentials.withLock {
+        loadService(before.id) == before && servicePassword(before.id) == password && serviceApiKey(before.id) == key &&
+            serviceDao.refreshIfCurrent(before.redacted(), after.redacted())
     }
 
-    private suspend fun recordBudgetError(config: ApiBudgetConfig, e: PanelFetchException) {
-        updateBudget(config, config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
+    private suspend fun recordBudgetError(config: ApiBudgetConfig, key: String?, e: PanelFetchException) {
+        updateBudget(config, key, config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
     }
 
-    private suspend fun recordServiceError(connection: ServiceConnection, e: PanelFetchException) {
-        updateService(connection, connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
+    private suspend fun recordServiceError(connection: ServiceConnection, password: String?, key: String?, e: PanelFetchException) {
+        updateService(connection, password, key, connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
     }
 
     companion object {

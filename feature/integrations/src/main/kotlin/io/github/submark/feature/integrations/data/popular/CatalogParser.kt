@@ -17,6 +17,8 @@ object CatalogParser {
     fun parse(raw: String): PopularCatalog? =
         try {
             json.decodeFromString<PopularCatalog>(raw)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }

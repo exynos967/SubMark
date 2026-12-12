@@ -267,7 +267,7 @@ fun BudgetEditScreen(
             MoneyInputField(
                 value = state.monthlyBudget,
                 onValueChange = { v -> onUpdate { it.copy(monthlyBudget = v) } },
-                label = stringResource(R.string.panel_budget_monthly),
+                label = stringResource(R.string.panel_budget_monthly) + " (" + state.currencyCode.ifBlank { "USD" } + ")",
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -283,7 +283,7 @@ fun BudgetEditScreen(
                 MoneyInputField(
                     value = state.dailyBudget,
                     onValueChange = { v -> onUpdate { it.copy(dailyBudget = v) } },
-                    label = stringResource(R.string.panel_budget_daily),
+                    label = stringResource(R.string.panel_budget_daily) + " (" + state.currencyCode.ifBlank { "USD" } + ")",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

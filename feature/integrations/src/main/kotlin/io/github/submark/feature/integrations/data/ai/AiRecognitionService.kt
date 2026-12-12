@@ -1,5 +1,9 @@
 package io.github.submark.feature.integrations.data.ai
 
+import io.github.submark.feature.integrations.data.catchingFailure
+import io.github.submark.feature.integrations.data.mapFailureSafe
+import io.github.submark.feature.integrations.data.executeBounded
+import io.github.submark.feature.integrations.data.ResponseTooLarge
 import io.github.submark.core.data.network.HostRules
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -198,13 +202,13 @@ class AiRecognitionService @Inject constructor(
     suspend fun encodeImage(path: String): String? = withContext(Dispatchers.IO) {
         if (!SharedImages.allowed(context.cacheDir, java.io.File(path))) return@withContext null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching { BitmapFactory.decodeFile(path, bounds) }.getOrNull()
+        catchingFailure { BitmapFactory.decodeFile(path, bounds) }.getOrNull()
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
         var sample = 1
         while (maxSide / (sample * 2) > 1280) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull() ?: return@withContext null
+        val decoded = catchingFailure { BitmapFactory.decodeFile(path, opts) }.getOrNull() ?: return@withContext null
         val scale = if (maxOf(decoded.width, decoded.height) > 1280) {
             1280f / maxOf(decoded.width, decoded.height)
         } else 1f
@@ -223,7 +227,7 @@ class AiRecognitionService @Inject constructor(
 
     /** Copies a content uri (photo picker) into the cache and returns the file path. */
     suspend fun importImage(uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
-        runCatching {
+        catchingFailure {
             val dir = SharedImages.directory(context.cacheDir)
             val file = java.io.File(dir, "${io.github.submark.core.model.newId()}.jpg")
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -260,13 +264,13 @@ class AiRecognitionService @Inject constructor(
             } else null,
         )
         val body = json.encodeToString(ChatRequest.serializer(), request)
-        return post(config, body).mapCatching { text ->
-            parseResults(text).takeIf { it.isNotEmpty() } ?: throw AiException(AiError.InvalidJson)
+        return post(config, body).mapFailureSafe { text ->
+            parsePayload(text, json) ?: throw AiException(AiError.InvalidJson)
         }
     }
 
     private suspend fun post(config: ActiveConfig, body: String): Result<String> = withContext(Dispatchers.IO) {
-        val url = runCatching { "${config.endpoint}/chat/completions".toHttpUrl() }
+        val url = catchingFailure { "${config.endpoint}/chat/completions".toHttpUrl() }
             .getOrElse { return@withContext Result.failure(AiException(AiError.InvalidConfig)) }
         val request = Request.Builder()
             .url(url)
@@ -274,11 +278,13 @@ class AiRecognitionService @Inject constructor(
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
         try {
-            client.newCall(request).execute().use { resp ->
+            client.executeBounded(request).let { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(AiException(AiError.Http(resp.code)))
-                val raw = resp.body?.string() ?: return@withContext Result.failure(AiException(AiError.EmptyResponse))
+                val raw = resp.body ?: return@withContext Result.failure(AiException(AiError.EmptyResponse))
                 val parsed = try {
                     json.decodeFromString<ChatResponse>(raw)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return@withContext Result.failure(AiException(AiError.InvalidJson))
                 }
@@ -288,6 +294,10 @@ class AiRecognitionService @Inject constructor(
                     ?: return@withContext Result.failure(AiException(AiError.InvalidJson))
                 if (text.isBlank()) Result.failure(AiException(AiError.EmptyResponse)) else Result.success(text)
             }
+        } catch (e: ResponseTooLarge) {
+            Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(AiException(AiError.Network))
         }
@@ -314,22 +324,29 @@ class AiRecognitionService @Inject constructor(
         private val defaultJson = Json { ignoreUnknownKeys = true }
 
         /** Pure variant of [parseResults] for tests. */
-        fun parse(text: String, json: Json = defaultJson): List<RecognitionResult> {
+        fun parse(text: String, json: Json = defaultJson): List<RecognitionResult> =
+            parsePayload(text, json).orEmpty()
+
+        internal fun parsePayload(text: String, json: Json = defaultJson): List<RecognitionResult>? {
             val cleaned = text.trim()
                 .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
                 .removeSuffix("```")
                 .trim()
             val element = try {
                 json.parseToJsonElement(cleaned)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Some models prepend prose; try the first JSON-looking slice.
                 val start = cleaned.indexOfFirst { it == '[' || it == '{' }
                 val end = cleaned.indexOfLast { it == ']' || it == '}' }
-                if (start < 0 || end <= start) return emptyList()
+                if (start < 0 || end <= start) return null
                 try {
                     json.parseToJsonElement(cleaned.substring(start, end + 1))
+                } catch (e2: kotlinx.coroutines.CancellationException) {
+                    throw e2
                 } catch (e2: Exception) {
-                    return emptyList()
+                    return null
                 }
             }
             val array = when (element) {
@@ -342,10 +359,12 @@ class AiRecognitionService @Inject constructor(
                         ?: kotlinx.serialization.json.JsonArray(listOf(element))
                 }
                 else -> null
-            } ?: return emptyList()
+            } ?: return null
             return array.mapNotNull { el ->
                 val item = try {
                     json.decodeFromJsonElement(AiItem.serializer(), el)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return@mapNotNull null
                 }
@@ -363,7 +382,7 @@ class AiRecognitionService @Inject constructor(
                     notes = (item.notes ?: item.description)?.trim()?.takeIf { it.isNotEmpty() },
                     confidence = item.confidence?.asDouble()?.coerceIn(0.0, 1.0),
                 )
-            }
+            }.takeIf { array.isEmpty() || it.isNotEmpty() }
         }
 
         private fun kotlinx.serialization.json.JsonElement.asBigDecimal(): BigDecimal? =
@@ -397,7 +416,7 @@ class AiRecognitionService @Inject constructor(
         }
 
         private fun parseDate(raw: String?): LocalDate? =
-            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { catchingFailure { LocalDate.parse(it.take(10)) }.getOrNull() }
 
         const val SYSTEM_PROMPT =
             "You extract subscription information from screenshots of app store pages, pricing pages " +
