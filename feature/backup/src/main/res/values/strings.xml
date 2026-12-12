@@ -216,4 +216,5 @@
     <string name="backup_kind_BACKUP">Backup</string>
     <string name="backup_kind_RESTORE">Restore</string>
     <string name="backup_kind_VERIFY">Verify</string>
+    <string name="backup_error_encryption_required">This profile requires an encrypted backup. Plaintext restore was blocked.</string>
 </resources>

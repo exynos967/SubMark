@@ -205,6 +205,10 @@ class ProfileDetailViewModel @Inject constructor(
     private fun launchRestore(manifest: BackupManifest, mode: RestoreMode, password: String?) {
         val profile = state.value.profile ?: cachedProfile ?: return
         viewModelScope.launch {
+            manifest.validationFailure(profile.encrypt)?.let {
+                snackText(it.toUiText())
+                return@launch
+            }
             if (manifest.encrypted && password == null && profileId?.let { secrets.get(SecretKeys.backupEncryption(it)) == null } != false) {
                 extra.value = extra.value.copy(passwordPrompt = manifest)
                 pendingMode = mode

@@ -73,6 +73,18 @@ class RestoreFilesTest {
         startedAt = now, stagedPayloadPath = file.absolutePath,
     )
 
+    @Test fun startupKeepsOnlyResumablePlaintext() {
+        val plain = temp.newFile("payload-test.bin")
+        val legacy = temp.newFile("payload-test.enc.bin")
+        val orphan = temp.newFile("payload-old.bin")
+        cleanOrphans(temp.root, listOf(job(legacy)))
+        assertThat(plain.exists()).isTrue()
+        assertThat(legacy.exists()).isFalse()
+        assertThat(orphan.exists()).isFalse()
+        cleanOrphans(temp.root, emptyList())
+        assertThat(plain.exists()).isFalse()
+    }
+
     @Test fun legacyResumePersistsPlainPathAndNeverReusesCiphertext() = runTest {
         val plain = temp.newFile("payload-test.bin").apply { writeText("plain") }
         val cipher = temp.newFile("payload-test.enc.bin").apply { writeText("cipher") }
@@ -89,6 +101,7 @@ class RestoreFilesTest {
             enabled = false, createdAt = now,
         )
         for (profile in listOf(disabled, disabled.copy(enabled = true, frequency = BackupFrequency.MANUAL))) {
+            assertThat(profile.automatic).isFalse()
             val cipher = temp.newFile("payload-test.enc.bin")
             val saved = mutableListOf<BackupJob>()
             val next = prepareBackupJob(profile, job(cipher), now) { saved += it }

@@ -216,4 +216,5 @@
     <string name="backup_kind_BACKUP">备份</string>
     <string name="backup_kind_RESTORE">恢复</string>
     <string name="backup_kind_VERIFY">验证</string>
+    <string name="backup_error_encryption_required">此配置要求加密备份，已阻止恢复明文备份。</string>
 </resources>

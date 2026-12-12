@@ -80,6 +80,7 @@ internal fun BackupRunner.RestoreFailure.toUiText(): UiText = when (this) {
     is BackupRunner.RestoreFailure.Dav -> error.toUiText()
     BackupRunner.RestoreFailure.MissingPassword -> UiText.res(R.string.backup_error_missing_enc_password)
     BackupRunner.RestoreFailure.WrongEncryptionPassword -> UiText.res(R.string.backup_error_wrong_password)
+    BackupRunner.RestoreFailure.EncryptionRequired -> UiText.res(R.string.backup_error_encryption_required)
     BackupRunner.RestoreFailure.InvalidManifest -> UiText.res(R.string.backup_error_manifest)
     BackupRunner.RestoreFailure.UnsupportedManifestVersion -> UiText.res(R.string.backup_error_manifest_version)
     is BackupRunner.RestoreFailure.UnsupportedExportVersion -> UiText.res(R.string.backup_error_export_version)

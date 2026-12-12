@@ -96,7 +96,7 @@ private fun Content(context: Context, state: SpendingSummaryState) {
                 )
                 Text(
                     state.projectedThisMonth?.let { MoneyFormatter.format(it, state.defaultCurrencyCode, locale = Locale.getDefault()) }
-                        ?: context.getString(R.string.widget_unknown_date),
+                        ?: context.getString(if (state.spendingRateMissing) R.string.widget_unavailable else R.string.widget_no_spending),
                     style = TextStyle(fontWeight = FontWeight.Bold, color = GlanceTheme.colors.primary),
                     maxLines = 1,
                 )
@@ -117,6 +117,8 @@ private fun Content(context: Context, state: SpendingSummaryState) {
         }
         Spacer(GlanceModifier.height(6.dp))
         val budgetText = when {
+            state.spendingRateMissing && state.projectedThisMonth == null -> context.getString(R.string.widget_rates_missing)
+            state.spendingRateMissing -> context.getString(R.string.widget_rates_partial)
             state.budgetRateMissing -> context.getString(io.github.submark.core.ui.R.string.ui_budget_rate_missing)
             state.budgetUsage == null -> context.getString(R.string.widget_no_budget)
             state.overBudget -> context.getString(R.string.widget_over_budget)

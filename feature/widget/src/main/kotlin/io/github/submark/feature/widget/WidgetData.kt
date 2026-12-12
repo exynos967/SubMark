@@ -48,6 +48,7 @@ data class SpendingSummaryState(
     /** Fraction of the monthly budget used (null = no budget or unavailable rate). */
     val budgetUsage: BigDecimal?,
     val overBudget: Boolean,
+    val spendingRateMissing: Boolean = false,
     val budgetRateMissing: Boolean = false,
     val defaultCurrencyCode: String = "USD",
 )
@@ -129,17 +130,22 @@ object WidgetData {
             sub.status == SubscriptionStatus.ACTIVE &&
                 sub.kind == SubscriptionKind.REGULAR
         }
+        var missing = false
         var projected: BigDecimal? = null
         for (sub in active) {
             val occurrenceCount = occurrencesLeftInMonth(sub, today, monthEnd).size
             if (occurrenceCount == 0) continue
-            val converted = convert(userShares.getOrDefault(sub.id, sub.price) ?: continue, sub.currencyCode) ?: continue
+            val converted = userShares.getOrDefault(sub.id, sub.price)?.let { convert(it, sub.currencyCode) }
+            if (converted == null) {
+                missing = true
+                continue
+            }
             projected = (projected ?: BigDecimal.ZERO) + converted.multiply(BigDecimal(occurrenceCount))
         }
         projected = projected?.setScale(2, RoundingMode.HALF_UP)
         val budget = annualBudget?.let { if (budgetCurrencyCode == null || budgetCurrencyCode == defaultCurrencyCode) it else convert(it, budgetCurrencyCode) }
         val monthlyBudget = budget?.divide(BigDecimal(12), 2, RoundingMode.HALF_UP)
-        val usage = if (monthlyBudget != null && monthlyBudget.signum() > 0) {
+        val usage = if ((!missing || projected != null) && monthlyBudget != null && monthlyBudget.signum() > 0) {
             (projected ?: BigDecimal.ZERO).divide(monthlyBudget, 4, RoundingMode.HALF_UP)
         } else {
             null
@@ -148,6 +154,7 @@ object WidgetData {
             projectedThisMonth = projected,
             activeCount = active.size,
             budgetUsage = usage,
+            spendingRateMissing = missing,
             budgetRateMissing = annualBudget != null && budget == null,
             overBudget = usage != null && usage > BigDecimal.ONE,
             defaultCurrencyCode = defaultCurrencyCode,
@@ -160,9 +167,10 @@ object WidgetData {
         val cycle = BillingCalculator.cycleLength(sub)
         val anchor = sub.cycleAnchorDate
         val from = if (next < today) today else next
-        if (cycle == null || anchor == null) return listOf(next)
+        val monthStart = today.withDayOfMonth(1)
+        if (cycle == null || anchor == null) return if (next >= monthStart) listOf(next) else emptyList()
         val list = mutableListOf<LocalDate>()
-        if (next < today) list += next // overdue still falls inside this month
+        if (next >= monthStart && next < today) list += next // overdue still falls inside this month
         list += BillingCalculator.occurrencesBetween(anchor, cycle, from, monthEnd)
         return list.filter { sub.endDate == null || it <= sub.endDate }.distinct().sorted()
     }

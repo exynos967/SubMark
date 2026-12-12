@@ -33,4 +33,8 @@
     <string name="widget_loading">Loading…</string>
     <string name="widget_error">Could not load widget data</string>
     <string name="widget_unlock">Open SubMark to unlock</string>
+    <string name="widget_rates_partial">Partial · missing rates</string>
+    <string name="widget_rates_missing">Budget unavailable · missing rates</string>
+    <string name="widget_no_spending">No spending</string>
+    <string name="widget_unavailable">N/A</string>
 </resources>

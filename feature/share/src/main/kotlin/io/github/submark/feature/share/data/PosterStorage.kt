@@ -47,9 +47,11 @@ class PosterStorage @Inject constructor(
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         ensureUnlocked()
-        val uri = resolver.insert(collection, values) ?: return@withContext PosterSaveResult.Failed
+        var pending: Uri? = null
         var published = false
         try {
+            val uri = resolver.insert(collection, values) ?: return@withContext PosterSaveResult.Failed
+            pending = uri
             ensureUnlocked()
             resolver.openOutputStream(uri)?.use { out ->
                 ensureUnlocked()
@@ -65,7 +67,7 @@ class PosterStorage @Inject constructor(
         } catch (_: Exception) {
             PosterSaveResult.Failed
         } finally {
-            if (!published) runCatching { resolver.delete(uri, null, null) }
+            if (!published) pending?.let { runCatching { resolver.delete(it, null, null) } }
         }
     }
 
@@ -73,10 +75,17 @@ class PosterStorage @Inject constructor(
     suspend fun shareableUri(bitmap: Bitmap, displayName: String): Uri? = withContext(Dispatchers.IO) {
         try {
             val dir = File(context.cacheDir, "share").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val file = File(dir, "$displayName.png")
-            FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
-            FileProvider.getUriForFile(context, authority(context), file)
+            val cutoff = System.currentTimeMillis() - 3_600_000L
+            dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+            val file = File.createTempFile("${displayName.take(80)}-poster-", ".png", dir)
+            var shared = false
+            try {
+                val written = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                if (!written) return@withContext null
+                FileProvider.getUriForFile(context, authority(context), file).also { shared = true }
+            } finally {
+                if (!shared) file.delete()
+            }
         } catch (e: Exception) {
             null
         }

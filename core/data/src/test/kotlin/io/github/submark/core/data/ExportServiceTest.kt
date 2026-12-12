@@ -49,6 +49,21 @@ class ExportServiceTest {
         return id
     }
 
+    @Test fun calendarIdsNeverCrossDevices() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        h.db.subscriptionDao().upsert(h.get(id).copy(calendarEventId = 42L))
+        val exported = h.export.export()
+        val row = exported.subscriptions.single()
+        assertThat(row.calendarEventId).isNull()
+        val foreign = exported.copy(subscriptions = listOf(row.copy(calendarEventId = 99L)))
+        for (mode in listOf(RestoreMode.MERGE, RestoreMode.REPLACE_MATCHING)) {
+            h.export.import(foreign, mode).orFail()
+            assertThat(h.get(id).calendarEventId).isEqualTo(42L)
+        }
+        h.export.import(foreign, RestoreMode.EXACT).orFail()
+        assertThat(h.get(id).calendarEventId).isNull()
+    }
+
     private fun ExportBundle.normalized() = copy(createdAt = java.time.Instant.EPOCH)
 
     @Test fun exactRoundTrip_restoresIdenticalData() = runTest {

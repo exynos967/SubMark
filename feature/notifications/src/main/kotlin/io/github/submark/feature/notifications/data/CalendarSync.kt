@@ -1,7 +1,9 @@
 package io.github.submark.feature.notifications.data
 
 import android.Manifest
-import android.content.ContentUris
+import android.net.Uri
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -44,18 +46,15 @@ class CalendarSyncManager @Inject constructor(
 
     suspend fun isGloballyEnabled(): Boolean = settings.settings.first().notifications.calendarSyncEnabled
 
-    /** Syncs every subscription that opts in; resets events of subscriptions whose toggle is off. */
-    suspend fun syncAll() = withContext(Dispatchers.IO) {
-        val globallyOn = isGloballyEnabled()
-        val all = repository.getAll()
-        for (sub in all) {
-            syncOne(sub, globallyOn)
-        }
-        removeOrphans(repository.getAll())
-    }
+    private val mutex = Mutex()
+
+    suspend fun syncAll() = sync(null)
+
+    private suspend fun <T> serialized(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { mutex.withLock { block() } }
 
     /** Syncs (or cleans up) the subscriptions with [ids]. [ids] null = everything. */
-    suspend fun sync(ids: Set<String>?) = withContext(Dispatchers.IO) {
+    suspend fun sync(ids: Set<String>?) = serialized {
         val globallyOn = isGloballyEnabled()
         val subs = if (ids == null) repository.getAll() else ids.mapNotNull { repository.get(it) }
         subs.forEach { syncOne(it, globallyOn) }
@@ -65,10 +64,10 @@ class CalendarSyncManager @Inject constructor(
     }
 
     /** Toggles sync for one subscription, applying/removing its event immediately. */
-    suspend fun setEnabledFor(subscriptionId: String, enabled: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
-        val sub = repository.get(subscriptionId) ?: return@withContext CalendarSyncResult.FAILED
+    suspend fun setEnabledFor(subscriptionId: String, enabled: Boolean): CalendarSyncResult = serialized {
+        val sub = repository.get(subscriptionId) ?: return@serialized CalendarSyncResult.FAILED
         subscriptionDao.upsert(sub.copy(calendarSyncEnabled = enabled, calendarEventId = null, updatedAt = sub.updatedAt))
-        sub.calendarEventId?.let(::removeEvent)
+        sub.calendarEventId?.let { removeEvent(it, eventUri(sub)) }
         if (enabled) {
             syncOne(sub.copy(calendarSyncEnabled = true, calendarEventId = null), isGloballyEnabled())
         } else {
@@ -76,7 +75,7 @@ class CalendarSyncManager @Inject constructor(
         }
     }
 
-    suspend fun syncOne(sub: Subscription, globallyOn: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
+    private suspend fun syncOne(sub: Subscription, globallyOn: Boolean): CalendarSyncResult = withContext(Dispatchers.IO) {
         val wanted = globallyOn && sub.calendarSyncEnabled && sub.id.isNotEmpty() &&
             sub.status == SubscriptionStatus.ACTIVE &&
             sub.kind != SubscriptionKind.WISHLIST && sub.kind != SubscriptionKind.LIFETIME &&
@@ -84,7 +83,7 @@ class CalendarSyncManager @Inject constructor(
         val existing = sub.calendarEventId
         if (!wanted) {
             if (existing != null) {
-                removeEvent(existing)
+                removeEvent(existing, eventUri(sub))
                 persistEventId(sub, null)
             }
             return@withContext if (!globallyOn || !sub.calendarSyncEnabled) CalendarSyncResult.DISABLED else CalendarSyncResult.REMOVED
@@ -95,6 +94,8 @@ class CalendarSyncManager @Inject constructor(
             val dayStart = (sub.nextPaymentDate ?: sub.startDate).toEpochDay() * 86_400_000L
             val values = ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, calendarId)
+                put(CalendarContract.Events.CUSTOM_APP_PACKAGE, context.packageName)
+                put(CalendarContract.Events.CUSTOM_APP_URI, eventUri(sub))
                 put(CalendarContract.Events.TITLE, sub.name)
                 put(CalendarContract.Events.DESCRIPTION, MoneyFormatter.format(sub.price, sub.currencyCode))
                 put(CalendarContract.Events.DTSTART, dayStart)
@@ -113,10 +114,10 @@ class CalendarSyncManager @Inject constructor(
             }
             val eventId = if (existing != null) {
                 val updated = context.contentResolver.update(
-                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existing),
+                    CalendarContract.Events.CONTENT_URI,
                     values,
-                    null,
-                    null,
+                    EVENT_SELECTION,
+                    eventArgs(calendarId, existing, eventUri(sub)),
                 )
                 if (updated > 0) {
                     existing
@@ -151,28 +152,37 @@ class CalendarSyncManager @Inject constructor(
         subscriptionDao.upsert(fresh.copy(calendarEventId = eventId, updatedAt = fresh.updatedAt))
     }
 
-    private fun removeEvent(eventId: Long) {
+    private fun eventUri(sub: Subscription) = EVENT_PREFIX + Uri.encode(sub.id)
+
+    private fun eventArgs(calendarId: Long, eventId: Long, uri: String) =
+        arrayOf(calendarId.toString(), context.packageName, eventId.toString(), uri)
+
+    private fun removeEvent(eventId: Long, uri: String, calendarId: Long? = null) {
+        if (!hasPermission()) return
         runCatching {
-            context.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), null, null)
+            val owner = calendarId ?: findCalendarId() ?: return
+            context.contentResolver.delete(CalendarContract.Events.CONTENT_URI, EVENT_SELECTION, eventArgs(owner, eventId, uri))
         }
     }
 
-    /** Removes SubMark-calendar events that belong to no subscription any more (deletes). */
     private fun removeOrphans(current: List<Subscription>) {
         if (!hasPermission()) return
-        val keep = current.mapNotNull { it.calendarEventId }.toSet()
-        val calendarId = findCalendarId() ?: return
+        val keep = current.associate { eventUri(it) to it.calendarEventId }
         runCatching {
+            val calendarId = findCalendarId() ?: return
             context.contentResolver.query(
                 CalendarContract.Events.CONTENT_URI,
-                arrayOf(CalendarContract.Events._ID),
-                "${CalendarContract.Events.CALENDAR_ID} = ?",
-                arrayOf(calendarId.toString()),
+                arrayOf(CalendarContract.Events._ID, CalendarContract.Events.CUSTOM_APP_URI),
+                OWNER_SELECTION,
+                arrayOf(calendarId.toString(), context.packageName),
                 null,
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(0)
-                    if (id !in keep) removeEvent(id)
+                    val uri = cursor.getString(1) ?: continue
+                    if (uri.startsWith(EVENT_PREFIX) && uri.length > EVENT_PREFIX.length && keep[uri] != id) {
+                        removeEvent(id, uri, calendarId)
+                    }
                 }
             }
         }
@@ -217,6 +227,11 @@ class CalendarSyncManager @Inject constructor(
     }
 
     companion object {
+        private const val EVENT_PREFIX = "submark://subscription/"
+        private const val OWNER_SELECTION =
+            "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?"
+        internal const val EVENT_SELECTION =
+            "$OWNER_SELECTION AND ${CalendarContract.Events._ID} = ? AND ${CalendarContract.Events.CUSTOM_APP_URI} = ?"
         const val ACCOUNT_NAME = "submark_local"
         const val CALENDAR_DISPLAY = "SubMark"
     }

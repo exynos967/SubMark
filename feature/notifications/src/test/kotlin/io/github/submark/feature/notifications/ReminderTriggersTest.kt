@@ -25,6 +25,13 @@ class ReminderTriggersTest {
     // 08:00 so 09:00 triggers are in the future.
     private val now: LocalDateTime = LocalDateTime.of(today, LocalTime.of(8, 0))
 
+    @Test fun paidTodayDoesNotRebuildLaterSlots() {
+        val paid = sub(next = today.plusMonths(1), anchor = today)
+        val triggers = ReminderTriggers.compute(listOf(paid), emptyMap(), prefs(), now, zone) { "10" }
+        assertThat(triggers).isNotEmpty()
+        assertThat(triggers.all { it.cycleDueDate >= today.plusMonths(1) }).isTrue()
+    }
+
     private fun prefs(
         enabled: Boolean = true,
         advance: Int? = 3,

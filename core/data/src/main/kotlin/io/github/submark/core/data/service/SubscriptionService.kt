@@ -194,10 +194,16 @@ class SubscriptionService @Inject internal constructor(
      * otherwise the original schedule is kept. Shared subscriptions record the user's share. A wallet-linked
      * subscription is charged; if that fails nothing is saved. A bundle MAIN applies the payment sync preference.
      */
-    suspend fun markPaid(id: String, newCycle: Boolean, source: PaymentSource = PaymentSource.USER_MANUAL): DataResult<MarkPaidOutcome> {
+    suspend fun markPaid(
+        id: String,
+        newCycle: Boolean,
+        source: PaymentSource = PaymentSource.USER_MANUAL,
+        expectedDueDate: LocalDate? = null,
+    ): DataResult<MarkPaidOutcome> {
         val syncMode = settings.settings.first().subscriptions.bundlePaymentSyncMode
         val result = tx.run {
             val sub = subscriptionDao.get(id) ?: abort(DataError.NotFound)
+            if (expectedDueDate != null && sub.nextPaymentDate != expectedDueDate) abort(DataError.Stale)
             if (!isMarkable(sub) || sub.renewalType == RenewalType.TRIAL) abort(InvalidReason.NOT_MARKABLE)
             val today = time.today()
             val due = sub.nextPaymentDate!!

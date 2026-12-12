@@ -115,4 +115,5 @@
     <string name="qr_unit_week">weeks</string>
     <string name="qr_unit_month">months</string>
     <string name="qr_unit_year">years</string>
+    <string name="report_missing_rate">* Missing exchange rate. Affected totals and averages are unavailable.</string>
 </resources>

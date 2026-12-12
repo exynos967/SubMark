@@ -22,7 +22,7 @@ class PrivateNotifications @Inject constructor(
 
     // Serialize the final policy check and post with cancellation when the PIN becomes active.
     @SuppressLint("MissingPermission")
-    suspend fun post(id: Int, original: Notification) = publishing.withLock {
+    suspend fun post(id: Int, original: Notification, tag: String? = null) = publishing.withLock {
         val notification = if (settings.settings.first().security.hasPasscode) {
             // Rebuilding also drops big text, subtext, actions and other provider extras.
             Notification.Builder(context, original.channelId)
@@ -33,7 +33,7 @@ class PrivateNotifications @Inject constructor(
                 .setAutoCancel(true)
                 .build()
         } else original
-        manager.notify(id, notification)
+        manager.notify(tag, id, notification)
     }
 
     suspend fun clearOnLockEnabled() = publishing.withLock { manager.cancelAll() }

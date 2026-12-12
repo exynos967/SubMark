@@ -3,7 +3,6 @@ package io.github.submark.feature.backup.data
 import io.github.submark.core.data.network.HostRules
 import android.util.Xml
 import io.github.submark.core.model.BackupProfile
-import io.github.submark.core.model.SecretKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -115,7 +114,7 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
                 b.url(url).method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType)).header("Depth", depth.toString()).build()
             }) { resp ->
                 val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-                val entries = parseMultiStatus(body.byteStream(), url)
+                val entries = parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT), url)
                 val self = entries.firstOrNull { it.name.isEmpty() }
                 (self != null) to (self?.size)
             }
@@ -128,7 +127,7 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
                 b.url(collection).method("PROPFIND", PROPFIND_BODY.toRequestBody(xmlMediaType)).header("Depth", "1").build()
             }) { resp ->
                 val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-                parseMultiStatus(body.byteStream(), collection).filter { it.name.isNotEmpty() }
+                parseMultiStatus(LimitedInput(body.byteStream(), ExportImport.MAX_TEXT), collection).filter { it.name.isNotEmpty() }
             }
         }
 
@@ -172,14 +171,14 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
         withContext(Dispatchers.IO) {
             execute(profile, password, { b -> b.url(url).get().build() }) { resp ->
                 val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-                body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+                body.byteStream().use { input -> target.outputStream().use { LimitedInput(input, ExportImport.MAX_ARCHIVE).copyTo(it) } }
             }
         }
 
     suspend fun getText(profile: BackupProfile, password: String?, url: HttpUrl): String = withContext(Dispatchers.IO) {
         execute(profile, password, { b -> b.url(url).get().build() }) { resp ->
             val body = resp.body ?: throw WebDavException(WebDavError.MalformedResponse)
-            body.string()
+            LimitedInput(body.byteStream(), ExportImport.MAX_TEXT).readBytes().decodeToString()
         }
     }
 
@@ -216,7 +215,11 @@ class WebDavClient @Inject constructor(private val http: OkHttpClient) {
             results += TestStepResult(kind, false, e.error)
             false
         }
-        if (!step(TestStep.READ) { propFind(profile, password, root) }) return results
+        val base = profile.serverUrl.trim().toHttpUrlOrNull() ?: root
+        if (!step(TestStep.READ) {
+                if (!propFind(profile, password, base).first) throw WebDavException(WebDavError.MalformedResponse)
+            }
+        ) return results
         if (!step(TestStep.CREATE_DIRECTORY) { ensureCollections(profile, password) }) return results
         val probe = root.newBuilder().addPathSegment(".submark-probe-${System.currentTimeMillis()}").build()
         val probeFile = File.createTempFile("submark-probe", ".tmp").apply { writeText("submark-probe") }
@@ -307,7 +310,7 @@ object MultiStatusParser {
             } catch (e: Exception) { collectionUrl.encodedPath }
             val normalizedCollection = collectionPath.trimEnd('/')
             val rel = when {
-                path == collectionPath || path == normalizedCollection -> ""
+                path.trimEnd('/') == normalizedCollection -> ""
                 normalizedCollection.isEmpty() -> path.removePrefix("/")
                 path.startsWith("$normalizedCollection/") -> path.removePrefix("$normalizedCollection/")
                 else -> path

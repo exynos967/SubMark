@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -64,6 +65,8 @@ class PaymentReminderReceiver : BroadcastReceiver() {
         val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
         val kind = intent.getStringExtra(EXTRA_KIND)?.let { runCatching { ReminderKind.valueOf(it) }.getOrNull() }
             ?: ReminderKind.ADVANCE
+        val due = intent.dueDate() ?: return
+        val identity = intent.data ?: return
         val days = intent.getIntExtra(EXTRA_DAYS, 0)
         val amount = intent.getStringExtra(EXTRA_AMOUNT).orEmpty()
         val requestCode = intent.getIntExtra(EXTRA_REQUEST_CODE, subscriptionId.hashCode())
@@ -74,9 +77,8 @@ class PaymentReminderReceiver : BroadcastReceiver() {
         goAsync {
             val settings = settingsRepository.settings.first()
             if (!settings.notifications.enabled) return@goAsync
-            if (subscriptionId.isNotEmpty() && subscriptionRepository.get(subscriptionId)?.status != SubscriptionStatus.ACTIVE) {
-                return@goAsync
-            }
+            val sub = subscriptionRepository.get(subscriptionId) ?: return@goAsync
+            if (sub.status != SubscriptionStatus.ACTIVE || sub.nextPaymentDate != due) return@goAsync
             NotificationChannels.create(context)
             val manager = NotificationManagerCompat.from(context)
             if (!manager.areNotificationsEnabled()) return@goAsync
@@ -87,6 +89,8 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                 requestCode,
                 Intent(context, PaymentReminderReceiver::class.java).apply {
                     action = ACTION_MARK_PAID
+                    data = identity
+                    putExtra(EXTRA_DUE, due.toString())
                     putExtra(EXTRA_SUBSCRIPTION_ID, subscriptionId)
                     putExtra(EXTRA_NAME, name)
                     putExtra(EXTRA_REQUEST_CODE, requestCode)
@@ -110,7 +114,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                     if (!settings.security.hasPasscode) addAction(0, context.getString(R.string.notifications_action_mark_paid), markPaid)
                 }
                 .build()
-            notifications.post(requestCode, notification)
+            notifications.post(requestCode, notification, identity.toString())
         }
     }
 
@@ -141,18 +145,24 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                 context.getString(R.string.notifications_payday_third_body, name, amount)
         }
 
+    private fun Intent.dueDate(): LocalDate? = getStringExtra(EXTRA_DUE)?.let {
+        runCatching { LocalDate.parse(it) }.getOrNull()
+    }
+
     private fun markPaid(context: Context, intent: Intent) {
         val subscriptionId = intent.getStringExtra(EXTRA_SUBSCRIPTION_ID).orEmpty()
         val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
         val requestCode = intent.getIntExtra(EXTRA_REQUEST_CODE, subscriptionId.hashCode())
-        NotificationManagerCompat.from(context).cancel(requestCode)
+        val due = intent.dueDate() ?: return
+        val tag = intent.dataString ?: return
+        NotificationManagerCompat.from(context).cancel(tag, requestCode)
         if (subscriptionId.isEmpty()) return
         goAsync {
             if (settingsRepository.settings.first().security.hasPasscode) {
                 context.startActivity(AppLaunchIntents.mainActivityIntent(context, subscriptionId))
                 return@goAsync
             }
-            val result = subscriptionService.markPaid(subscriptionId, newCycle = false, source = PaymentSource.USER_MANUAL)
+            val result = subscriptionService.markPaid(subscriptionId, newCycle = false, source = PaymentSource.USER_MANUAL, expectedDueDate = due)
             val manager = NotificationManagerCompat.from(context)
             if (manager.areNotificationsEnabled()) {
                 NotificationChannels.create(context)
@@ -174,7 +184,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                     )
                     .setAutoCancel(true)
                     .build()
-                notifications.post((subscriptionId + "|paid").hashCode() and 0x7FFFFFFF, notification)
+                notifications.post(requestCode, notification, "paid:$tag")
             }
             // The change listener rebuilds reminders; markPaid notifies via the change bus.
         }
@@ -202,6 +212,7 @@ class PaymentReminderReceiver : BroadcastReceiver() {
 
         const val EXTRA_SUBSCRIPTION_ID = "submark.notification.subscriptionId"
         const val EXTRA_NAME = "submark.notification.name"
+        const val EXTRA_DUE = "submark.notification.cycleDueDate"
         const val EXTRA_KIND = "submark.notification.kind"
         const val EXTRA_DAYS = "submark.notification.daysBefore"
         const val EXTRA_AMOUNT = "submark.notification.amount"

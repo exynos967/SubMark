@@ -19,11 +19,13 @@ import java.util.zip.ZipOutputStream
 /**
  * Export document = `data.json` (the ExportBundle) optionally wrapped in a ZIP with
  * `photos/<fileName>` entries copied from `filesDir/photos`.
- *
- * Pure file IO — instantiate with the app's photo directory. Hilt provides [PhotoArchive] through
- * the constructor with `@ApplicationContext`; ViewModels hand SAF streams to it.
  */
 object ExportImport {
+    const val MAX_ARCHIVE = 64 * 1024 * 1024
+    const val MAX_TEXT = 1024 * 1024
+    private const val MAX_JSON = 16 * 1024 * 1024
+    private const val MAX_PHOTO = 10 * 1024 * 1024
+    private const val MAX_ENTRIES = 500
     const val DATA_ENTRY = "data.json"
     const val PHOTOS_PREFIX = "photos/"
 
@@ -46,23 +48,30 @@ object ExportImport {
         bundle.subscriptionPhotos.any { safePhotoFile(photosDir, it.fileName)?.isFile == true }
 
     /** Writes [bundle] plus the referenced photos as ZIP (photos present) or plain JSON. */
-    fun write(service: ExportService, bundle: ExportBundle, photosDir: File, out: OutputStream) {
+    fun write(service: ExportService, bundle: ExportBundle, photosDir: File, out: OutputStream) =
+        writeDocument(service.encode(bundle), bundle, photosDir, out)
+
+    internal fun writeDocument(text: String, bundle: ExportBundle, photosDir: File, out: OutputStream) {
         val files = bundle.subscriptionPhotos.map { photo ->
             safePhotoFile(photosDir, photo.fileName) ?: throw IOException("unsafe photo path")
         }.distinct()
-        val text = service.encode(bundle)
+        val data = text.encodeToByteArray()
+        if (data.size > MAX_JSON || files.count { it.isFile } >= MAX_ENTRIES) throw IOException("Backup too large")
+        var remaining = MAX_ARCHIVE - data.size
         if (files.none { it.isFile }) {
-            out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            out.use { it.write(data) }
             return
         }
         ZipOutputStream(out.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(DATA_ENTRY))
-            zip.write(text.toByteArray(Charsets.UTF_8))
+            zip.write(data)
             zip.closeEntry()
             files.forEach { file ->
                 if (file.isFile) {
                     zip.putNextEntry(ZipEntry(PHOTOS_PREFIX + file.name))
-                    file.inputStream().use { it.copyTo(zip) }
+                    file.inputStream().use {
+                        remaining -= LimitedInput(it, minOf(MAX_PHOTO, remaining)).copyTo(zip).toInt()
+                    }
                     zip.closeEntry()
                 }
             }
@@ -71,39 +80,72 @@ object ExportImport {
 
     /** Reads a JSON or ZIP document. JSON = whole input; ZIP = data.json + photo entries under `photos/`. */
     suspend fun read(service: ExportService, input: InputStream): DataResult<Outcome> = withContext(Dispatchers.IO) {
-        val bytes = input.use { it.readBytes() }
-        val isZip = bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
-        if (!isZip) return@withContext decodeJson(service, bytes, emptyMap())
+        input.use { decode(service, it) }
+    }
+
+    internal fun decode(service: ExportService, input: InputStream): DataResult<Outcome> {
+        val document = try {
+            readDocument(input)
+        } catch (e: IOException) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+        } catch (e: IllegalArgumentException) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+        }
+        return when (val decoded = service.decode(document.bundleJson)) {
+            is DataResult.Failure -> decoded
+            is DataResult.Success -> DataResult.Success(Outcome(decoded.value, document.photos))
+        }
+    }
+
+    internal fun readDocument(input: InputStream): Document {
+        val raw = LimitedInput(input, MAX_ARCHIVE).buffered()
+        raw.mark(2)
+        val isZip = raw.read() == 'P'.code && raw.read() == 'K'.code
+        raw.reset()
+        if (!isZip) return Document(LimitedInput(raw, MAX_JSON).readBytes().decodeToString(), emptyMap())
 
         var jsonText: String? = null
         val photos = mutableMapOf<String, ByteArray>()
-        try {
-            ZipInputStream(bytes.inputStream()).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    val name = entry.name.removePrefix("./")
-                    when {
-                        name == DATA_ENTRY -> jsonText = zip.readBytes().toString(Charsets.UTF_8)
-                        name.startsWith(PHOTOS_PREFIX) && !entry.isDirectory -> {
-                            val file = name.removePrefix(PHOTOS_PREFIX)
-                            if (isSafeFileName(file)) photos[file] = zip.readBytes()
-                        }
+        var remaining = MAX_ARCHIVE
+        var count = 0
+        ZipInputStream(raw).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (++count > MAX_ENTRIES) throw IOException("Too many entries")
+                val name = entry.name.removePrefix("./")
+                val limit = if (name == DATA_ENTRY) MAX_JSON else MAX_PHOTO
+                val bytes = LimitedInput(zip, minOf(limit, remaining)).readBytes()
+                remaining -= bytes.size
+                when {
+                    name == DATA_ENTRY -> {
+                        if (jsonText != null) throw IOException("Duplicate $DATA_ENTRY")
+                        jsonText = bytes.decodeToString()
                     }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
+                    name.startsWith(PHOTOS_PREFIX) && !entry.isDirectory -> {
+                        val file = name.removePrefix(PHOTOS_PREFIX)
+                        if (!isSafeFileName(file) || photos.put(file, bytes) != null) throw IOException("Invalid photo")
+                    }
                 }
             }
-        } catch (e: Exception) {
-            return@withContext DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+            // ZipInputStream stops at the central directory; count the remaining input too.
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (raw.read(buffer) != -1) Unit
         }
-        val text = jsonText
-            ?: return@withContext DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "missing $DATA_ENTRY"))
-        decodeJson(service, text.toByteArray(Charsets.UTF_8), photos)
+        return Document(jsonText ?: throw IOException("Missing $DATA_ENTRY"), photos)
+    }
+}
+
+/** Read at most one byte beyond the limit, including on chunked or compressed streams. */
+internal class LimitedInput(private val source: InputStream, private var remaining: Int) : InputStream() {
+    override fun read(): Int = source.read().also { if (it >= 0) consume(1) }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int =
+        source.read(b, off, minOf(len, remaining + 1)).also { if (it > 0) consume(it) }
+
+    private fun consume(count: Int) {
+        remaining -= count
+        if (remaining < 0) throw IOException("Backup size limit exceeded")
     }
 
-    private fun decodeJson(service: ExportService, bytes: ByteArray, photos: Map<String, ByteArray>): DataResult<Outcome> =
-        when (val decoded = service.decode(bytes.toString(Charsets.UTF_8))) {
-            is DataResult.Failure -> decoded
-            is DataResult.Success -> DataResult.Success(Outcome(decoded.value, photos))
-        }
+    override fun close() = source.close()
 }

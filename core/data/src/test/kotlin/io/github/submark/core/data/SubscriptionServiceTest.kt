@@ -63,6 +63,17 @@ class SubscriptionServiceTest {
         assertThat(sub.nextPaymentDate).isEqualTo(LocalDate.of(2026, 4, 10))
     }
 
+    @Test fun staleReminderCannotPayAnotherCycle() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        val due = requireNotNull(h.get(id).nextPaymentDate)
+        h.subscriptions.markPaid(id, false, expectedDueDate = due).orFail()
+        val after = h.get(id)
+        val duplicate = h.subscriptions.markPaid(id, false, expectedDueDate = due)
+        assertThat(duplicate.errorOrNull()).isEqualTo(DataError.Stale)
+        assertThat(h.get(id)).isEqualTo(after)
+        assertThat(h.db.paymentDao().getForSubscription(id)).hasSize(1)
+    }
+
     @Test fun markPaidEarly_originalCycleKeepsSchedule() = runTest {
         val id = h.create(SubscriptionDraft(h.subscription(start = LocalDate.of(2026, 3, 20))))
         val outcome = h.subscriptions.markPaid(id, newCycle = false).orFail()

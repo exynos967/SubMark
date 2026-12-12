@@ -1,13 +1,10 @@
 package io.github.submark.feature.notifications
 
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.model.RenewalType
-import io.github.submark.feature.notifications.data.PaymentReminderReceiver
 import io.github.submark.feature.notifications.data.ReminderAlarmScheduler
 import io.github.submark.feature.notifications.data.ReminderKind
 import io.github.submark.feature.notifications.data.ReminderTrigger
@@ -15,6 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import io.github.submark.feature.notifications.data.toScheduled
+import java.time.ZoneOffset
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -31,7 +30,7 @@ class ReminderAlarmSchedulerTest {
 
         val requestCode = 4242
         val trigger = ReminderTrigger(
-            subscriptionId = "sub-1",
+            subscriptionId = "Aa",
             subscriptionName = "Netflix",
             cycleDueDate = LocalDate.of(2026, 12, 20),
             triggerAt = LocalDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(9, 0)),
@@ -43,30 +42,17 @@ class ReminderAlarmSchedulerTest {
             requestCode = requestCode,
         )
 
-        scheduler.schedule(trigger, System.currentTimeMillis() + 60_000L)
+        val other = trigger.copy(subscriptionId = "BB")
+        val item = trigger.toScheduled(ZoneOffset.UTC)
+        scheduler.schedule(trigger, item.triggerAtMillis)
+        scheduler.schedule(other, item.triggerAtMillis)
+        assertThat(shadowAlarm.scheduledAlarms).hasSize(2)
+        scheduler.cancel(item)
         assertThat(shadowAlarm.scheduledAlarms).hasSize(1)
-
-        val existingBefore = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            Intent(context, PaymentReminderReceiver::class.java).apply {
-                action = PaymentReminderReceiver.ACTION_SHOW
-            },
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-        )
-        assertThat(existingBefore).isNotNull()
-
-        scheduler.cancel(requestCode)
-
+        val remaining = shadowOf(shadowAlarm.scheduledAlarms.single().operation).savedIntent
+        assertThat(remaining.data?.pathSegments?.first()).isEqualTo("BB")
+        assertThat(remaining.getStringExtra("submark.notification.cycleDueDate")).isEqualTo(item.cycleDueDate)
+        scheduler.cancel(other.toScheduled(ZoneOffset.UTC))
         assertThat(shadowAlarm.scheduledAlarms).isEmpty()
-        val existingAfter = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            Intent(context, PaymentReminderReceiver::class.java).apply {
-                action = PaymentReminderReceiver.ACTION_SHOW
-            },
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-        )
-        assertThat(existingAfter).isNull()
     }
 }

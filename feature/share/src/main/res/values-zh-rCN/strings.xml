@@ -112,4 +112,5 @@
     <string name="qr_unit_week">周</string>
     <string name="qr_unit_month">个月</string>
     <string name="qr_unit_year">年</string>
+    <string name="report_missing_rate">* 缺少汇率，相关合计与平均值不可用。</string>
 </resources>

@@ -15,6 +15,29 @@ import java.time.LocalDate
 
 class QrPayloadCodecTest {
 
+    @Test fun strictUriRejectsLookalikeAuthoritiesPathsAndDuplicateFields() {
+        val link = QrPayloadCodec.encode(QrPayloadCodec.Payload(name = "Test"))
+        for (host in listOf("import.evil", "import/path", "other@import", "import:80")) {
+            assertThat(QrPayloadCodec.decode(link.replace("import", host))).isEqualTo(QrPayloadCodec.DecodeResult.NotSubMark)
+        }
+        assertThat(QrPayloadCodec.decode("$link&v=1")).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
+        assertThat(QrPayloadCodec.decode("$link#fragment")).isEqualTo(QrPayloadCodec.DecodeResult.NotSubMark)
+    }
+
+    @Test fun rejectsExtremeAmountsAndOversizeOrNestedFields() {
+        val item = QrPayloadCodec.Payload(name = "Test")
+        for (bad in listOf("1e100000", "-1", "1.123456789", "1234567890123456")) {
+            val payload = item.copy(price = bad)
+            assertThat(QrPayloadCodec.decode(QrPayloadCodec.encode(payload))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
+            assertThat(QrPayloadCodec.toPrefill(payload).price).isNull()
+        }
+        for (bad in listOf(item.copy(name = "a".repeat(201)), item.copy(notes = "x".repeat(4097)),
+            item.copy(children = List(51) { item }), item.copy(children = listOf(item.copy(price = "-1"))),
+            item.copy(children = listOf(item.copy(children = listOf(item)))))) {
+            assertThat(QrPayloadCodec.decode(QrPayloadCodec.encode(bad))).isEqualTo(QrPayloadCodec.DecodeResult.Malformed)
+        }
+    }
+
     private val now: Instant = Instant.parse("2026-01-01T00:00:00Z")
 
     private fun subscription(

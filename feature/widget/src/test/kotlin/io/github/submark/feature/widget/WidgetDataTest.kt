@@ -159,6 +159,28 @@ class WidgetDataTest {
         assertThat(state.defaultCurrencyCode).isEqualTo("CNY")
     }
 
+    @Test fun previousMonthOverdueDoesNotAddAnotherPayment() {
+        val old = sub("old", next = today.minusMonths(1))
+        val state = WidgetData.spendingSummary(listOf(old), today, BigDecimal("1200"), identity)
+        assertThat(state.projectedThisMonth).isEqualTo(BigDecimal("10.00"))
+        assertThat(state.budgetUsage).isEqualTo(BigDecimal("0.1000"))
+    }
+
+    @Test fun spendingDistinguishesNoneSomeAndAllMissing() {
+        fun summary(vararg items: Subscription) =
+            WidgetData.spendingSummary(items.toList(), today, BigDecimal("1200"), identity)
+        val eur = sub("e").copy(currencyCode = "EUR")
+        assertThat(summary().spendingRateMissing).isFalse()
+        assertThat(summary().budgetUsage?.signum()).isEqualTo(0)
+        val partial = summary(eur, sub("usd"))
+        assertThat(partial.spendingRateMissing).isTrue()
+        assertThat(partial.projectedThisMonth).isEqualTo(BigDecimal("10.00"))
+        val missing = summary(eur)
+        assertThat(missing.spendingRateMissing).isTrue()
+        assertThat(missing.projectedThisMonth).isNull()
+        assertThat(missing.budgetUsage).isNull()
+    }
+
     @Test fun foreignBudgetUsesCurrentRateOrReportsMissing() {
         val items = listOf(sub("a", price = BigDecimal("60")))
         val budget = BigDecimal("1200")

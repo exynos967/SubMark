@@ -32,7 +32,9 @@ object AppLaunchIntents {
     ): PendingIntent = PendingIntent.getActivity(
         context,
         requestCode,
-        mainActivityIntent(context, subscriptionId = subscriptionId),
+        mainActivityIntent(context, subscriptionId = subscriptionId).apply {
+            subscriptionId?.let { addCategory("submark.subscription.$it") }
+        },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 }

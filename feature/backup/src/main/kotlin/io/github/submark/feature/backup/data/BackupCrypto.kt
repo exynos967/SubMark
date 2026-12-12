@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
  * Per-backup random salt and nonce; both go into the manifest next to the KDF parameters so older
  * backups still decrypt with the password that created them.
  *
- * Wire format: nonce (12 bytes) | ciphertext+GCM tag.
+ * Wire format: ciphertext + GCM tag. The nonce is stored only in the manifest.
  */
 object BackupCrypto {
     const val KDF_NAME = "PBKDF2WithHmacSHA256"
@@ -40,8 +40,11 @@ object BackupCrypto {
         fun nonceHex(): String = nonce.toHex()
 
         companion object {
-            fun fromHex(iterations: Int, saltHex: String, nonceHex: String): Params =
-                Params(iterations, saltHex.fromHex(), nonceHex.fromHex())
+            fun fromHex(iterations: Int, saltHex: String, nonceHex: String): Params {
+                require(iterations in 10_000..1_000_000)
+                require(saltHex.length == SALT_BYTES * 2 && nonceHex.length == NONCE_BYTES * 2)
+                return Params(iterations, saltHex.fromHex(), nonceHex.fromHex())
+            }
         }
 
         override fun equals(other: Any?): Boolean =
@@ -67,16 +70,22 @@ object BackupCrypto {
     /** Encrypts [plain]; the returned [Params] hold the fresh salt+nonce actually used. */
     fun encrypt(plain: ByteArray, password: CharArray, iterations: Int = DEFAULT_ITERATIONS): Pair<ByteArray, Params> {
         val params = Params(iterations, newSalt(), newNonce())
+        return encrypt(plain, password, params, null) to params
+    }
+
+    internal fun encrypt(plain: ByteArray, password: CharArray, params: Params, aad: ByteArray?): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(password, params), GCMParameterSpec(TAG_BITS, params.nonce))
-        return cipher.doFinal(plain) to params
+        aad?.let { cipher.updateAAD(it) }
+        return cipher.doFinal(plain)
     }
 
     /** Decrypts [cipherBytes]; [WrongPasswordException] on a wrong password or damaged payload. */
-    fun decrypt(cipherBytes: ByteArray, password: CharArray, params: Params): ByteArray {
+    fun decrypt(cipherBytes: ByteArray, password: CharArray, params: Params, aad: ByteArray? = null): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         return try {
             cipher.init(Cipher.DECRYPT_MODE, key(password, params), GCMParameterSpec(TAG_BITS, params.nonce))
+            aad?.let { cipher.updateAAD(it) }
             cipher.doFinal(cipherBytes)
         } catch (e: Exception) {
             throw WrongPasswordException()
@@ -85,7 +94,7 @@ object BackupCrypto {
 
     internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
     internal fun String.fromHex(): ByteArray {
-        require(length % 2 == 0)
+        require(length % 2 == 0 && all { it in "0123456789abcdefABCDEF" })
         return ByteArray(length / 2) { substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     }
 }

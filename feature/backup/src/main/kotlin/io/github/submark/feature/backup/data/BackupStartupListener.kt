@@ -27,12 +27,9 @@ class BackupStartupListener @Inject constructor(
     override suspend fun onAppStart() {
         val profiles = dao.getProfiles()
         scheduler.reconcile(context, profiles)
-        profiles.filter { scheduler.isDue(it) }.forEach { profile ->
-            attemptStartup { runner.resumeIfInterrupted(profile) ?: runner.runBackup(profile) }
-        }
-        // Interrupted staged jobs for any profile get a chance to resume.
-        dao.getUnfinishedJobs().forEach { job ->
-            profiles.firstOrNull { it.id == job.profileId }?.let { attemptStartup { runner.resumeIfInterrupted(it, job.id) } }
+        val interrupted = runner.cleanStaging()
+        profiles.filter { it.automatic && (scheduler.isDue(it) || it.id in interrupted) }.forEach { profile ->
+            attemptStartup { scheduler.enqueueStartup(context, profile) }
         }
     }
 }

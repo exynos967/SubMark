@@ -18,6 +18,8 @@ import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SecretKeys
 import io.github.submark.core.model.newId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,6 +91,7 @@ class BackupRunner @Inject constructor(
         data class Dav(val error: WebDavError) : RestoreFailure
         data object MissingPassword : RestoreFailure
         data object WrongEncryptionPassword : RestoreFailure
+        data object EncryptionRequired : RestoreFailure
         data object InvalidManifest : RestoreFailure
         data object UnsupportedManifestVersion : RestoreFailure
         data class UnsupportedExportVersion(val version: Int) : RestoreFailure
@@ -111,73 +114,70 @@ class BackupRunner @Inject constructor(
      * [jobId] resumes an interrupted job whose staged payload still exists.
      */
     suspend fun runBackup(profile: BackupProfile, jobId: String? = null): Outcome {
+        return withContext(Dispatchers.IO) { backupLocked(profile, jobId) }
+    }
+
+    private suspend fun backupLocked(profile: BackupProfile, jobId: String?): Outcome {
         if (!flight.tryLock()) return Outcome.Busy
         try {
             val interrupted = jobId?.let { id ->
+                if (!profile.automatic) return Outcome.Canceled
                 dao.getUnfinishedJobs().firstOrNull { it.id == id && it.profileId == profile.id && it.kind == BackupJobKind.BACKUP }
                     ?: return Outcome.Failed(null, BackupFailure.StagedMissing)
             }
             var job = prepareBackupJob(profile, interrupted, time.now(), dao::upsertJob)
                 ?: return Outcome.Failed(interrupted, BackupFailure.StagedMissing)
-            val password = passwordFor(profile)
-                ?: return finishWithoutJob(profile, BackupFailure.MissingPassword)
-            val (root, rootError) = dav.rootUrl(profile)
-            if (root == null) return finishWithoutJob(profile, BackupFailure.Dav(rootError!!))
-
-            dao.upsertJob(job)
-
             suspend fun phase(p: BackupJobPhase, block: suspend () -> Unit) {
                 job = job.copy(phase = p)
                 dao.upsertJob(job)
                 block()
             }
 
-            var encryptedFile: File? = null
+            val staged = job.stagedPayloadPath?.let(::File) ?: File(stagingDir, "payload-${job.id}.bin")
+            val encryptedFile = File(stagingDir, "payload-${job.id}.enc.bin")
             return try {
-                val staged: File
-                val sha: String
-                if (job.stagedPayloadPath != null) {
-                    // Resume: reuse the staged payload from an interrupted run.
-                    val existing = File(job.stagedPayloadPath!!)
-                    if (!existing.isFile) throw BackupException(BackupFailure.StagedMissing)
-                    staged = existing
-                    sha = sha256(staged)
-                } else {
-                    var s: File? = null
-                    var hash = ""
-                    phase(BackupJobPhase.PREPARING) {
-                        stagingDir.mkdirs()
-                        val bundle = export.export()
-                        val plain = export.encode(bundle).toByteArray(Charsets.UTF_8)
-                        s = File(stagingDir, "payload-${job.id}.bin").apply { writeBytes(plain) }
-                        hash = hex(sha256Bytes(plain))
-                        job = job.copy(stagedPayloadPath = s!!.absolutePath)
-                        dao.upsertJob(job)
-                    }
-                    staged = s!!
-                    sha = hash
-                }
+                dao.upsertJob(job)
+                val password = passwordFor(profile) ?: throw BackupException(BackupFailure.MissingPassword)
+                val (root, rootError) = dav.rootUrl(profile)
+                if (root == null) throw BackupException(BackupFailure.Dav(rootError!!))
 
-                var payload = staged
-                var crypto: BackupCrypto.Params? = null
-                var payloadSha = sha
-                if (profile.encrypt) {
-                    val encPassword = secrets.get(SecretKeys.backupEncryption(profile.id))
+                if (job.stagedPayloadPath == null) {
+                    stagingDir.mkdirs()
+                    val bundle = export.export()
+                    staged.outputStream().use { ExportImport.write(export, bundle, photosDir, it) }
+                    job = job.copy(stagedPayloadPath = staged.absolutePath)
+                    dao.upsertJob(job)
+                }
+                if (!staged.isFile) throw BackupException(BackupFailure.StagedMissing)
+                val params = if (profile.encrypt) BackupCrypto.Params(
+                    salt = BackupCrypto.newSalt(), nonce = BackupCrypto.newNonce(),
+                ) else null
+                val size = staged.length() + if (params == null) 0 else 16
+                if (size > ExportImport.MAX_ARCHIVE) throw BackupException(BackupFailure.Io("Backup too large"))
+                val now = time.now()
+                val zip = staged.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+                val payloadName = payloadName(now, time.zone(), profile.encrypt, zip)
+                val payloadUrl = root.newBuilder().addPathSegment(payloadName).build()
+                val metadata = BackupManifest(
+                    manifestVersion = BackupManifest.CURRENT_MANIFEST_VERSION,
+                    createdAt = now.toString(), appVersion = appInfo.versionName, device = deviceName(),
+                    payloadFileName = payloadName, sizeBytes = size, sha256 = "", encrypted = profile.encrypt,
+                    kdfName = if (profile.encrypt) BackupCrypto.KDF_NAME else null,
+                    kdfIterations = params?.iterations, kdfSaltHex = params?.saltHex(), nonceHex = params?.nonceHex(),
+                )
+                val payload = if (params == null) staged else encryptedFile
+                if (params != null) {
+                    val pass = secrets.get(SecretKeys.backupEncryption(profile.id))
                         ?: throw BackupException(BackupFailure.MissingEncryptionPassword)
                     phase(BackupJobPhase.ENCRYPTING) {
-                        val (cipherBytes, params) = BackupCrypto.encrypt(staged.readBytes(), encPassword.toCharArray())
-                        val enc = File(stagingDir, "payload-${job.id}.enc.bin")
-                        enc.writeBytes(cipherBytes)
-                        encryptedFile = enc
-                        payload = enc
-                        crypto = params
-                        payloadSha = hex(sha256Bytes(cipherBytes))
+                        val plain = staged.readBytes()
+                        val cipher = withContext(Dispatchers.Default) {
+                            BackupCrypto.encrypt(plain, pass.toCharArray(), params, metadata.aad())
+                        }
+                        encryptedFile.writeBytes(cipher)
                     }
                 }
-
-                val now = time.now()
-                val payloadName = payloadName(now, time.zone(), profile.encrypt)
-                val payloadUrl = root.newBuilder().addPathSegment(payloadName).build()
+                val manifest = metadata.copy(sha256 = sha256(payload))
 
                 phase(BackupJobPhase.UPLOADING_PAYLOAD) {
                     dav.ensureCollections(profile, password)
@@ -196,19 +196,6 @@ class BackupRunner @Inject constructor(
                 }
 
                 phase(BackupJobPhase.COMMITTING_MANIFEST) {
-                    val manifest = BackupManifest(
-                        createdAt = now.toString(),
-                        appVersion = appInfo.versionName,
-                        device = deviceName(),
-                        payloadFileName = payloadName,
-                        sizeBytes = payload.length(),
-                        sha256 = payloadSha,
-                        encrypted = profile.encrypt,
-                        kdfName = if (profile.encrypt) BackupCrypto.KDF_NAME else null,
-                        kdfIterations = crypto?.iterations,
-                        kdfSaltHex = crypto?.saltHex(),
-                        nonceHex = crypto?.nonceHex(),
-                    )
                     dav.putText(profile, password, root.newBuilder().addPathSegment(manifest.manifestFileName()).build(),
                         json.encodeToString(BackupManifest.serializer(), manifest))
                 }
@@ -220,8 +207,6 @@ class BackupRunner @Inject constructor(
                 job = job.copy(phase = BackupJobPhase.COMPLETED, finishedAt = time.now())
                 dao.upsertJob(job)
                 dao.updateRunStatus(profile.id, job.startedAt, time.now(), null)
-                staged.delete()
-                encryptedFile?.delete()
                 Outcome.Success(job)
             } catch (e: BackupException) {
                 fail(profile, job, e.failure)
@@ -229,12 +214,13 @@ class BackupRunner @Inject constructor(
                 fail(profile, job, BackupFailure.Dav(e.error))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 job = job.copy(phase = BackupJobPhase.CANCELED, finishedAt = time.now())
-                dao.upsertJob(job)
+                withContext(NonCancellable) { dao.upsertJob(job) }
                 throw e
             } catch (e: Exception) {
                 fail(profile, job, BackupFailure.Io(e.message))
             } finally {
-                encryptedFile?.delete()
+                staged.delete()
+                encryptedFile.delete()
             }
         } finally {
             flight.unlock()
@@ -248,9 +234,12 @@ class BackupRunner @Inject constructor(
         return Outcome.Failed(failed, failure)
     }
 
-    private suspend fun finishWithoutJob(profile: BackupProfile, failure: BackupFailure): Outcome {
-        dao.updateRunStatus(profile.id, time.now(), null, failure.toString())
-        return Outcome.Failed(null, failure)
+    internal suspend fun cleanStaging(): Set<String> = withContext(Dispatchers.IO) {
+        flight.withLock {
+            val jobs = dao.getUnfinishedJobs().filter { it.kind == BackupJobKind.BACKUP }
+            cleanOrphans(stagingDir, jobs)
+            jobs.filter { it.stagedPayloadPath != null }.mapTo(mutableSetOf()) { it.profileId }
+        }
     }
 
     private suspend fun prune(profile: BackupProfile, password: String, root: okhttp3.HttpUrl, now: Instant) {
@@ -311,7 +300,7 @@ class BackupRunner @Inject constructor(
                 if (!exists || size == null) VerifyResult.SizeMismatch(manifest.sizeBytes, -1)
                 else if (size != manifest.sizeBytes) VerifyResult.SizeMismatch(manifest.sizeBytes, size)
                 else VerifyResult.Ok
-            } else {
+            } else withContext(Dispatchers.IO) {
                 val tmp = File.createTempFile("verify-", ".bin", context.cacheDir)
                 try {
                     dav.get(profile, password, payloadUrl, tmp)
@@ -347,101 +336,91 @@ class BackupRunner @Inject constructor(
      * (user prompt when the secret is missing).
      */
     suspend fun restore(profile: BackupProfile, manifest: BackupManifest, mode: RestoreMode, encryptionPassword: String? = null): RestoreOutcome {
-        if (!flight.tryLock()) return RestoreOutcome.Busy
-        val job = BackupJob(
-            id = newId(), profileId = profile.id, kind = BackupJobKind.RESTORE,
-            phase = BackupJobPhase.DOWNLOADING, startedAt = time.now(), remoteName = manifest.payloadFileName,
-        )
-        dao.upsertJob(job)
-        suspend fun phase(p: BackupJobPhase) {
-            dao.upsertJob(job.copy(phase = p))
-        }
-        fun fail(f: RestoreFailure): RestoreOutcome {
-            // job row is best-effort; the UI reads the error from the outcome.
-            return RestoreOutcome.Failed(f)
-        }
-        try {
-            if (manifest.manifestVersion > BackupManifest.CURRENT_MANIFEST_VERSION) {
-                return fail(RestoreFailure.UnsupportedManifestVersion).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-            }
-            if (manifest.exportVersion > io.github.submark.core.model.ExportBundle.CURRENT_VERSION) {
-                return fail(RestoreFailure.UnsupportedExportVersion(manifest.exportVersion)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-            }
-            val password = passwordFor(profile) ?: return fail(RestoreFailure.MissingPassword)
-                .also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-            val (root0, rootError) = dav.rootUrl(profile)
-            val root = root0 ?: return fail(RestoreFailure.Dav(rootError!!))
-                .also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-            val payloadUrl = root.newBuilder().addPathSegment(manifest.payloadFileName).build()
-
-            val tmp = File.createTempFile("restore-", ".bin", context.cacheDir)
-            try {
-                phase(BackupJobPhase.DOWNLOADING)
-                try {
-                    dav.get(profile, password, payloadUrl, tmp)
+        return withContext(Dispatchers.IO) {
+            val job = BackupJob(
+                id = newId(), profileId = profile.id, kind = BackupJobKind.RESTORE,
+                phase = BackupJobPhase.DOWNLOADING, startedAt = time.now(), remoteName = manifest.payloadFileName,
+            )
+            flight.restoreFlight(job, dao::upsertJob) {
+                val result = try {
+                    restoreJob(profile, manifest, mode, encryptionPassword, job)
                 } catch (e: WebDavException) {
-                    return fail(RestoreFailure.Dav(e.error)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
+                    RestoreOutcome.Failed(RestoreFailure.Dav(e.error))
+                } catch (e: java.io.IOException) {
+                    RestoreOutcome.Failed(RestoreFailure.Io(e.message))
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) {
+                        dao.upsertJob(job.copy(phase = BackupJobPhase.CANCELED, finishedAt = time.now()))
+                    }
+                    throw e
                 }
-                if (tmp.length() != manifest.sizeBytes) {
-                    return fail(RestoreFailure.SizeMismatch(manifest.sizeBytes, tmp.length())).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-                }
-                val actualSha = sha256(tmp)
-                if (actualSha != manifest.sha256) {
-                    return fail(RestoreFailure.ChecksumMismatch(manifest.sha256, actualSha)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-                }
+                val success = result is RestoreOutcome.Success
+                dao.upsertJob(job.copy(
+                    phase = if (success) BackupJobPhase.COMPLETED else BackupJobPhase.FAILED,
+                    finishedAt = time.now(), bytes = if (success) manifest.sizeBytes else 0L,
+                ))
+                result
+            }
+        }
+    }
 
-                var bytes = tmp.readBytes()
-                if (manifest.encrypted) {
-                    phase(BackupJobPhase.DECRYPTING)
-                    val pass = encryptionPassword ?: secrets.get(SecretKeys.backupEncryption(profile.id))
-                    if (pass == null) {
-                        return fail(RestoreFailure.MissingPassword).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-                    }
-                    val params = BackupCrypto.Params.fromHex(
-                        manifest.kdfIterations ?: BackupCrypto.DEFAULT_ITERATIONS,
-                        manifest.kdfSaltHex ?: return fail(RestoreFailure.InvalidManifest).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) },
-                        manifest.nonceHex ?: return fail(RestoreFailure.InvalidManifest).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) },
-                    )
-                    bytes = try {
-                        BackupCrypto.decrypt(bytes, pass.toCharArray(), params)
-                    } catch (e: BackupCrypto.WrongPasswordException) {
-                        return fail(RestoreFailure.WrongEncryptionPassword).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-                    }
-                }
+    private suspend fun restoreJob(
+        profile: BackupProfile, manifest: BackupManifest, mode: RestoreMode, encryptionPassword: String?, job: BackupJob,
+    ): RestoreOutcome {
+        fun fail(error: RestoreFailure) = RestoreOutcome.Failed(error)
+        manifest.validationFailure(profile.encrypt)?.let { return fail(it) }
+        val password = passwordFor(profile) ?: return fail(RestoreFailure.MissingPassword)
+        val (root, rootError) = dav.rootUrl(profile)
+        if (root == null) return fail(RestoreFailure.Dav(rootError!!))
+        val payloadUrl = root.newBuilder().addPathSegment(manifest.payloadFileName).build()
+        val tmp = File.createTempFile("restore-", ".bin", context.cacheDir)
+        try {
+            dav.get(profile, password, payloadUrl, tmp)
+            if (tmp.length() != manifest.sizeBytes) return fail(RestoreFailure.SizeMismatch(manifest.sizeBytes, tmp.length()))
+            val actualSha = sha256(tmp)
+            if (actualSha != manifest.sha256) return fail(RestoreFailure.ChecksumMismatch(manifest.sha256, actualSha))
 
-                val bundle = when (val decoded = export.decode(bytes.toString(Charsets.UTF_8))) {
-                    is DataResult.Failure -> {
-                        val error = decoded.error
-                        val failure = if (error is DataError.Invalid && error.reason == io.github.submark.core.data.result.InvalidReason.UNSUPPORTED_EXPORT_VERSION) {
-                            RestoreFailure.UnsupportedExportVersion(manifest.exportVersion)
-                        } else RestoreFailure.Import(error)
-                        return fail(failure).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
+            val payload = tmp.readBytes()
+            val plain = if (!manifest.encrypted) payload else {
+                dao.upsertJob(job.copy(phase = BackupJobPhase.DECRYPTING))
+                val pass = encryptionPassword ?: secrets.get(SecretKeys.backupEncryption(profile.id))
+                    ?: return fail(RestoreFailure.MissingPassword)
+                try {
+                    withContext(Dispatchers.Default) {
+                        BackupCrypto.decrypt(payload, pass.toCharArray(), manifest.params(), manifest.aad())
                     }
-                    is DataResult.Success -> decoded.value
+                } catch (e: BackupCrypto.WrongPasswordException) {
+                    return fail(RestoreFailure.WrongEncryptionPassword)
                 }
-
-                phase(BackupJobPhase.RESTORING)
-                if (!session.unlocked) {
-                    dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now()))
-                    return fail(RestoreFailure.Io("App locked"))
+            }
+            val decoded = withContext(Dispatchers.Default) { ExportImport.decode(export, plain.inputStream()) }
+            val document = when (decoded) {
+                is DataResult.Failure -> {
+                    val error = decoded.error
+                    return fail(if (error is DataError.Invalid && error.reason == io.github.submark.core.data.result.InvalidReason.UNSUPPORTED_EXPORT_VERSION) {
+                        RestoreFailure.UnsupportedExportVersion(manifest.exportVersion)
+                    } else RestoreFailure.Import(error))
                 }
-                return when (val imported = export.import(bundle, mode)) {
-                    is DataResult.Failure -> fail(RestoreFailure.Import(imported.error)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
-                    is DataResult.Success -> {
-                        dao.upsertJob(job.copy(phase = BackupJobPhase.COMPLETED, finishedAt = time.now(), bytes = manifest.sizeBytes))
-                        RestoreOutcome.Success(imported.value)
-                    }
-                }
-            } finally {
-                tmp.delete()
+                is DataResult.Success -> decoded.value
+            }
+            dao.upsertJob(job.copy(phase = BackupJobPhase.RESTORING))
+            if (!session.unlocked) return fail(RestoreFailure.Io("App locked"))
+            return when (val imported = export.import(document.bundle, mode, photoBytes = document.photos)) {
+                is DataResult.Failure -> fail(RestoreFailure.Import(imported.error))
+                is DataResult.Success -> RestoreOutcome.Success(imported.value)
             }
         } finally {
-            flight.unlock()
+            tmp.delete()
         }
     }
 
     /** Only callers that checked scheduling or an explicit user action may start fresh. */
     suspend fun resumeIfInterrupted(profile: BackupProfile, jobId: String? = null): Outcome? {
+        if (!profile.automatic) return null
+        val current = dao.getProfile(profile.id) ?: return Outcome.Canceled
+        if (!current.automatic || current.wifiOnly != profile.wifiOnly || current.frequency != profile.frequency) {
+            return Outcome.Canceled
+        }
         val job = dao.getUnfinishedJobs().firstOrNull {
             it.profileId == profile.id && it.kind == BackupJobKind.BACKUP && (jobId == null || it.id == jobId) &&
                 it.stagedPayloadPath?.let { path -> path.endsWith(".enc.bin") || File(path).isFile } == true
@@ -460,8 +439,8 @@ class BackupRunner @Inject constructor(
 
         private val NAME_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
-        fun payloadName(at: Instant, zone: ZoneId, encrypted: Boolean): String =
-            "submark-${NAME_FORMAT.format(at.atZone(zone))}${if (encrypted) ".bin" else ".json"}"
+        fun payloadName(at: Instant, zone: ZoneId, encrypted: Boolean, zip: Boolean = false): String =
+            "submark-${NAME_FORMAT.format(at.atZone(zone))}${if (encrypted) ".bin" else if (zip) ".zip" else ".json"}"
 
         fun deviceName(): String = listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ") { it.trim() }.ifBlank { "Android" }
 
@@ -481,6 +460,32 @@ class BackupRunner @Inject constructor(
 
         fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     }
+}
+
+internal suspend fun Mutex.restoreFlight(
+    job: BackupJob,
+    save: suspend (BackupJob) -> Unit,
+    block: suspend () -> BackupRunner.RestoreOutcome,
+): BackupRunner.RestoreOutcome {
+    if (!tryLock()) return BackupRunner.RestoreOutcome.Busy
+    return try {
+        save(job)
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        BackupRunner.RestoreOutcome.Failed(BackupRunner.RestoreFailure.Io(e.message))
+    } finally {
+        unlock()
+    }
+}
+
+internal fun cleanOrphans(dir: File, jobs: List<BackupJob>) {
+    val keep = jobs.mapNotNull { job ->
+        job.stagedPayloadPath?.let { if (it.endsWith(".enc.bin")) it.removeSuffix(".enc.bin") + ".bin" else it }
+    }.toSet()
+    dir.listFiles()?.filter { it.isFile && it.name.startsWith("payload-") && it.name.endsWith(".bin") &&
+        it.absolutePath !in keep }?.forEach { it.delete() }
 }
 
 internal suspend fun prepareBackupJob(

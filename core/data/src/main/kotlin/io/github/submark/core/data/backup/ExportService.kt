@@ -264,7 +264,7 @@ class ExportService @Inject internal constructor(
         paymentMethods = paymentMethodDao.getAll(),
         currencies = currencyDao.getAll(),
         wallets = walletDao.getAll(),
-        subscriptions = subscriptionDao.getAll(),
+        subscriptions = subscriptionDao.getAll().map { it.copy(calendarEventId = null) },
         subscriptionTags = tagDao.getSubscriptionTags(),
         customFieldValues = customFieldDao.getAllValues(),
         subscriptionPhotos = extrasDao.getAllPhotos(),
@@ -398,7 +398,11 @@ class ExportService @Inject internal constructor(
         put("paymentMethods", b.paymentMethods, paymentMethodDao::insertIgnoreAll, paymentMethodDao::upsertAll)
         put("currencies", b.currencies, currencyDao::insertIgnoreAll, currencyDao::upsertAll)
         put("wallets", b.wallets, walletDao::insertIgnoreAll, walletDao::upsertAll)
-        put("subscriptions", b.subscriptions, subscriptionDao::insertIgnoreAll, subscriptionDao::upsertAll)
+        val localEvents = if (mode == RestoreMode.REPLACE_MATCHING) {
+            subscriptionDao.getAll().associate { it.id to it.calendarEventId }
+        } else emptyMap()
+        val incoming = b.subscriptions.map { it.copy(calendarEventId = localEvents[it.id]) }
+        put("subscriptions", incoming, subscriptionDao::insertIgnoreAll, subscriptionDao::upsertAll)
         val subscriptions = subscriptionDao.getAll().associateBy { it.id }
         for (sub in subscriptions.values) {
             val parentId = sub.parentId
