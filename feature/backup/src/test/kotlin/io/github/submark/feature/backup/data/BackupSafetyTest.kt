@@ -105,7 +105,7 @@ class BackupSafetyTest {
         fun json(amount: String) = """{"appVersion":"1","createdAt":"1970-01-01T00:00:00Z","currencies":[{"code":"USD","name":"Dollar","symbol":"USD","usdRate":"$amount"}]}"""
         assertThat(decode(zipped(json("1"))).getOrNull()!!.photos).isEmpty()
         assertThat(decode(json("1").encodeToByteArray()).getOrNull()!!.photos).isNull()
-        for (price in listOf("1e100000", "1e-100000")) {
+        for (price in listOf("1e100000", "1e-100000", "1e80", "1e-79", "-1e79", "0".repeat(81))) {
             for (bytes in listOf(zipped(json(price)), json(price).encodeToByteArray())) {
                 assertThat((decode(bytes).errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
             }

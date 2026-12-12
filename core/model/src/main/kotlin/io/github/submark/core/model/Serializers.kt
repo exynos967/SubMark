@@ -11,28 +11,36 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
+private const val MAX_PLAIN_DECIMAL_CHARS = 80L
+
+/** Match Room's plain representation without allocating the expanded decimal. */
+internal fun plainDecimalLength(value: BigDecimal): Long {
+    val scale = value.scale().toLong()
+    val precision = value.precision().toLong()
+    val sign = if (value.signum() < 0) 1L else 0L
+    return sign + when {
+        scale == 0L -> precision
+        scale < 0L -> if (value.signum() == 0) 1L else precision - scale
+        scale < precision -> precision + 1L
+        else -> scale + 2L
+    }
+}
+
 object BigDecimalSerializer : KSerializer<BigDecimal> {
     override val descriptor = PrimitiveSerialDescriptor("BigDecimal", PrimitiveKind.STRING)
-    private const val MAX_LENGTH = 64
 
     fun validate(value: BigDecimal) {
-        val scale = value.scale()
-        if (scale !in -18..18 || value.precision() > 30) throw SerializationException("Amount outside supported precision")
-        val digits = maxOf(1, value.precision() - scale)
-        val fraction = if (scale > 0) scale + 1 else 0
-        val sign = if (value.signum() < 0) 1 else 0
-        if (digits + fraction + sign > MAX_LENGTH) throw SerializationException("Amount too long")
+        if (plainDecimalLength(value) > MAX_PLAIN_DECIMAL_CHARS) throw SerializationException("Amount too long")
     }
 
     override fun serialize(encoder: Encoder, value: BigDecimal) {
         validate(value)
-        // Preserve negative scale so a valid scientific value stays within the precision bound on re-import.
-        encoder.encodeString(if (value.scale() < 0) value.toString() else value.toPlainString())
+        encoder.encodeString(value.toPlainString())
     }
 
     override fun deserialize(decoder: Decoder): BigDecimal {
         val raw = decoder.decodeString()
-        if (raw.length > MAX_LENGTH) throw SerializationException("Amount too long")
+        if (raw.length.toLong() > MAX_PLAIN_DECIMAL_CHARS) throw SerializationException("Amount too long")
         val value = raw.toBigDecimalOrNull() ?: throw SerializationException("Invalid amount")
         validate(value)
         return value
