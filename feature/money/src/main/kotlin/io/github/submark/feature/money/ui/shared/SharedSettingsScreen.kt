@@ -181,7 +181,7 @@ fun SharedSettingsScreen(
                 if (preview != null) {
                     SectionCard(title = stringResource(R.string.money_shared_preview)) {
                         preview.shares.forEach { s ->
-                            InfoRow(s.member.name, money(s.share))
+                            InfoRow(s.member.name, s.share?.let(money) ?: stringResource(R.string.money_rate_unavailable_short))
                         }
                         if (preview.mode == SplitMode.RATIO) {
                             InfoRow(stringResource(R.string.money_shared_ratio_total), "${preview.ratioTotal.stripTrailingZeros().toPlainString()}%")

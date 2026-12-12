@@ -242,7 +242,7 @@
     <string name="money_shared_warn_ratio">比例合计为 %1$s%%，应为 100%%。</string>
     <string name="money_shared_warn_excess">成员合计比价格多付 %1$s。</string>
     <string name="money_shared_warn_remaining">还有 %1$s 没人分摊。</string>
-    <string name="money_shared_warn_rate">部分固定金额无法换算，按 0 计算。</string>
+    <string name="money_shared_warn_rate">部分固定金额缺少汇率，补齐汇率后才能标记已付。</string>
     <string name="money_shared_description">说明</string>
     <string name="money_shared_description_hint">例如：和室友一起分摊</string>
     <string name="money_shared_description_saved">说明已保存</string>

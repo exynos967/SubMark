@@ -66,6 +66,7 @@ data class PaymentForm(
     val walletId: String? = null,
 ) {
     val amount: BigDecimal? get() = MoneyInput.parse(amountText)
+    val selectedWalletId: String? get() = walletId.takeIf { payWithWallet }
 }
 
 data class AddPaymentUiState(
@@ -131,9 +132,11 @@ class AddPaymentViewModel @Inject constructor(
         form.map { Triple(it.amount, it.currencyCode, it.status) }.distinctUntilChanged(),
     ) { list, key -> list.filter { it.isActive } to key }
         .mapLatest { (list, key) ->
-            val (amount, code, _) = key
+            val (amount, code, status) = key
             list.map { w ->
-                val problem = if (amount != null && amount.signum() > 0 && code.isNotEmpty()) wallets.chargeProblem(w.id, amount, code) else null
+                val problem = if (status == PaymentStatus.SUCCESS && amount != null && amount.signum() > 0 && code.isNotEmpty()) {
+                    wallets.chargeProblem(w.id, amount, code)
+                } else null
                 WalletChoice(w, problem)
             }
         }
@@ -255,7 +258,7 @@ class AddPaymentViewModel @Inject constructor(
         if (f.adjustDates && f.status == PaymentStatus.SUCCESS && preview?.targetProblem != null) {
             return fail(UiText.res(R.string.money_add_error_target))
         }
-        val walletId = f.walletId.takeIf { f.payWithWallet && preview?.walletChargeApplies == true }
+        val walletId = f.selectedWalletId
         if (f.payWithWallet && f.status == PaymentStatus.SUCCESS && amount.signum() > 0 && f.walletId == null) {
             return fail(UiText.res(R.string.money_add_error_wallet_required))
         }
@@ -280,7 +283,7 @@ class AddPaymentViewModel @Inject constructor(
             when (result) {
                 is DataResult.Success -> base.update { it.copy(saving = false, outcome = result.value) }
                 is DataResult.Failure -> base.update {
-                    it.copy(saving = false, error = if (walletId != null) UiText.res(R.string.money_add_error_wallet_charge, result.error.toUiText()) else result.error.toUiText())
+                    it.copy(saving = false, error = if (walletId != null && preview?.walletChargeApplies == true) UiText.res(R.string.money_add_error_wallet_charge, result.error.toUiText()) else result.error.toUiText())
                 }
             }
         }

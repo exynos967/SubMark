@@ -313,4 +313,25 @@ class SubscriptionListLogicTest {
         val summary = SubscriptionListLogic.summary(listOf(child), listOf(sync, paid("child", today, "3")), today, converter, "USD")
         assertThat(summary.thisMonth.compareTo(BigDecimal("3"))).isEqualTo(0)
     }
+
+    @Test fun hiddenPausedChildContributesIndependentHistoryButNoFutureSchedule() {
+        val main = item("main", role = BundleRole.MAIN, next = null)
+        val child = item("child", parentId = main.id, role = BundleRole.CHILD, status = SubscriptionStatus.PAUSED)
+        val items = SubscriptionListLogic.summaryItems(listOf(main, child), listOf(main), childrenShown = false)
+        val own = paid(child.id, today, "8")
+        val sync = own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        val result = SubscriptionListLogic.summary(items, listOf(own, sync), today, converter, "USD")
+        assertThat(result.thisMonth.compareTo(BigDecimal("8"))).isEqualTo(0)
+        assertThat(result.thisYear.compareTo(BigDecimal("8"))).isEqualTo(0)
+    }
+
+    @Test fun missingShareIsFlaggedAndNotReplacedByFullPrice() {
+        val base = item("shared", price = "20")
+        val missing = base.copy(subscription = base.subscription.copy(isShared = true))
+        assertThat(missing.ownPrice).isNull()
+        val result = SubscriptionListLogic.summary(listOf(missing), emptyList(), today, converter, "USD")
+        assertThat(result.shareRateMissing).isTrue()
+        assertThat(result.thisYear.signum()).isEqualTo(0)
+        assertThat(missing.copy(userShare = BigDecimal.ZERO).ownPrice).isEqualTo(BigDecimal.ZERO)
+    }
 }

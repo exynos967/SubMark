@@ -39,6 +39,7 @@ data class ListSummary(
     val thisYear: BigDecimal = BigDecimal.ZERO,
     val total: BigDecimal = BigDecimal.ZERO,
     val missingRateCodes: Set<String> = emptySet(),
+    val shareRateMissing: Boolean = false,
 )
 
 data class FolderEntry(val folder: TagFolderWithTags, val items: List<SubscriptionItem>, val summary: ListSummary)
@@ -102,13 +103,21 @@ object SubscriptionListLogic {
             return sorted + without.sortedWith(byName)
         }
         return when (field) {
-            SortField.PRICE -> keyed { converter.convert(it.ownPrice, it.subscription.currencyCode, currencyCode) }
+            SortField.PRICE -> keyed { it.ownPrice?.let { price -> converter.convert(price, it.subscription.currencyCode, currencyCode) } }
             else -> when (segment) {
                 ListSegment.SUBSCRIPTIONS -> keyed { it.subscription.nextPaymentDate }
                 ListSegment.LIFETIME -> keyed { it.subscription.startDate }
                 ListSegment.WISHLIST -> keyed { it.subscription.createdAt }
             }
         }
+    }
+
+    /** Hidden bundle children still cost money: include the children of listed MAIN items in the totals. */
+    fun summaryItems(all: List<SubscriptionItem>, shown: List<SubscriptionItem>, childrenShown: Boolean): List<SubscriptionItem> {
+        if (childrenShown) return shown
+        val mains = shown.filter { it.subscription.bundleRole == BundleRole.MAIN }.map { it.id }.toSet()
+        if (mains.isEmpty()) return shown
+        return shown + all.filter { it.subscription.parentId in mains }
     }
 
     /** [payments] must cover the calendar year of [today]; records of other subscriptions are ignored. */
@@ -130,7 +139,7 @@ object SubscriptionListLogic {
             today = today,
             defaultCode = currencyCode,
             converter = converter,
-            userShares = items.mapNotNull { item -> item.userShare?.let { item.id to it } }.toMap(),
+            userShares = items.associate { it.id to it.ownPrice },
             includeChildren = true,
         )
         val month = YearMonth.from(today)
@@ -141,7 +150,7 @@ object SubscriptionListLogic {
             .filterTo(missing) { converter.convert(BigDecimal.ONE, it, currencyCode) == null }
         for (item in items.filter { it.subscription.kind != SubscriptionKind.REGULAR }) {
             val sub = item.subscription
-            val converted = converter.convert(item.ownPrice, sub.currencyCode, currencyCode)
+            val converted = item.ownPrice?.let { converter.convert(it, sub.currencyCode, currencyCode) }
             if (converted == null) missing += sub.currencyCode else total = total.add(converted, MC)
         }
         return ListSummary(
@@ -151,6 +160,7 @@ object SubscriptionListLogic {
             thisYear = year.projectedTotal,
             total = total,
             missingRateCodes = missing,
+            shareRateMissing = items.any { it.ownPrice == null && PaymentProjection.counts(it.subscription) },
         )
     }
 

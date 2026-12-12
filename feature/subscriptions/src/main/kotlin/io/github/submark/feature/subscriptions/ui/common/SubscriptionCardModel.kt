@@ -81,11 +81,10 @@ fun SubscriptionItemCard(
 ) {
     val sub = item.subscription
     // A shared subscription shows the user's share, with the full price underneath.
-    val priceText = if (item.ownPrice.signum() == 0) {
-        stringResource(R.string.subscriptions_list_free)
-    } else {
-        formatMoney(item.ownPrice, sub.currencyCode, symbols[sub.currencyCode])
-    }
+    val priceText = item.ownPrice?.let { price ->
+        if (price.signum() == 0) stringResource(R.string.subscriptions_list_free)
+        else formatMoney(price, sub.currencyCode, symbols[sub.currencyCode])
+    } ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing)
     // Only worth a second line when the user pays less than the full price.
     val totalPriceText = item.userShare?.takeIf { it.compareTo(sub.price) != 0 }?.let {
         stringResource(R.string.subscriptions_list_total_price, formatMoney(sub.price, sub.currencyCode, symbols[sub.currencyCode]))

@@ -26,7 +26,7 @@ data class UpcomingRow(
     val name: String,
     /** First letter fallback when no icon is available. */
     val fallbackLetter: String,
-    val amount: BigDecimal,
+    val amount: BigDecimal?,
     val currencyCode: String,
     val dueLabel: DueLabel,
     val overdue: Boolean,
@@ -79,7 +79,7 @@ object WidgetData {
         limit: Int,
         convert: (BigDecimal, String) -> BigDecimal?,
         defaultCurrencyCode: String = "USD",
-        userShares: Map<String, BigDecimal> = emptyMap(),
+        userShares: Map<String, BigDecimal?> = emptyMap(),
     ): UpcomingWidgetState {
         val eligible = subs
             .filter {
@@ -96,7 +96,7 @@ object WidgetData {
                 id = sub.id,
                 name = sub.name,
                 fallbackLetter = fallbackLetterOf(sub.name),
-                amount = userShares[sub.id] ?: sub.price,
+                amount = userShares.getOrDefault(sub.id, sub.price),
                 currencyCode = sub.currencyCode,
                 dueLabel = dueLabel(sub.nextPaymentDate, today),
                 overdue = BillingCalculator.isOverdue(sub, today),
@@ -104,7 +104,7 @@ object WidgetData {
             )
         }
         val total = eligible
-            .mapNotNull { convert(userShares[it.id] ?: it.price, it.currencyCode) }
+            .mapNotNull { sub -> userShares.getOrDefault(sub.id, sub.price)?.let { convert(it, sub.currencyCode) } }
             .fold(null as BigDecimal?) { acc, v -> (acc ?: BigDecimal.ZERO) + v }
             ?.setScale(2, RoundingMode.HALF_UP)
         return UpcomingWidgetState(rows = rows, subscriptionCount = eligible.size, total = total, defaultCurrencyCode = defaultCurrencyCode)
@@ -121,7 +121,7 @@ object WidgetData {
         annualBudget: BigDecimal?,
         convert: (BigDecimal, String) -> BigDecimal?,
         defaultCurrencyCode: String = "USD",
-        userShares: Map<String, BigDecimal> = emptyMap(),
+        userShares: Map<String, BigDecimal?> = emptyMap(),
         budgetCurrencyCode: String? = null,
     ): SpendingSummaryState {
         val monthEnd = today.withDayOfMonth(today.lengthOfMonth())
@@ -133,7 +133,7 @@ object WidgetData {
         for (sub in active) {
             val occurrenceCount = occurrencesLeftInMonth(sub, today, monthEnd).size
             if (occurrenceCount == 0) continue
-            val converted = convert(userShares[sub.id] ?: sub.price, sub.currencyCode) ?: continue
+            val converted = convert(userShares.getOrDefault(sub.id, sub.price) ?: continue, sub.currencyCode) ?: continue
             projected = (projected ?: BigDecimal.ZERO) + converted.multiply(BigDecimal(occurrenceCount))
         }
         projected = projected?.setScale(2, RoundingMode.HALF_UP)

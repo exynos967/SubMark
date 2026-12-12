@@ -171,7 +171,8 @@ private fun UpcomingRowView(context: Context, row: UpcomingRow, showMarkPaid: Bo
             )
         }
         Text(
-            MoneyFormatter.format(row.amount, row.currencyCode, locale = Locale.getDefault()),
+            row.amount?.let { MoneyFormatter.format(it, row.currencyCode, locale = Locale.getDefault()) }
+                ?: context.getString(io.github.submark.core.ui.R.string.ui_rate_missing),
             style = TextStyle(color = GlanceTheme.colors.onBackground),
             maxLines = 1,
         )

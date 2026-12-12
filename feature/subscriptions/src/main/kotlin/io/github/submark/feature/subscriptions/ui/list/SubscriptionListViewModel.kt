@@ -22,7 +22,6 @@ import io.github.submark.core.data.settings.SortDirection
 import io.github.submark.core.data.settings.SortField
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.CurrencyConverter
-import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentRecord
@@ -156,7 +155,7 @@ class SubscriptionListViewModel @Inject constructor(
         val sorted = SubscriptionListLogic.sort(filtered, prefs.sortField, prefs.sortDirection, segment, converter, currency)
         val today = time.today()
         val partition = SubscriptionListLogic.partitionFolders(sorted, src.folders, payments, today, converter, currency)
-        val summary = SubscriptionListLogic.summary(summaryItems(src.items, filtered, prefs.showChildSubscriptions), payments, today, converter, currency)
+        val summary = SubscriptionListLogic.summary(SubscriptionListLogic.summaryItems(src.items, filtered, prefs.showChildSubscriptions), payments, today, converter, currency)
         val style = override ?: when (src.settings.list.defaultStyle) {
             DefaultListStyle.LIST -> ListStyle.LIST
             DefaultListStyle.GRID -> ListStyle.GRID
@@ -182,14 +181,6 @@ class SubscriptionListViewModel @Inject constructor(
             symbols = symbols,
             dialog = d,
         )
-    }
-
-    /** Hidden bundle children still cost money: include the children of listed MAIN items in the totals. */
-    private fun summaryItems(all: List<SubscriptionItem>, shown: List<SubscriptionItem>, childrenShown: Boolean): List<SubscriptionItem> {
-        if (childrenShown) return shown
-        val mains = shown.filter { it.subscription.bundleRole == BundleRole.MAIN }.map { it.id }.toSet()
-        if (mains.isEmpty()) return shown
-        return shown + all.filter { it.subscription.parentId in mains && it.subscription.status == io.github.submark.core.model.SubscriptionStatus.ACTIVE }
     }
 
     fun selectSegment(segment: ListSegment) {

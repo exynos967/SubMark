@@ -195,7 +195,8 @@ private fun OverviewScreen(
     uiState.markTarget?.let { target ->
         MarkPaidDialog(
             name = target.name,
-            amountText = formatMoney(target.amount, target.currencyCode, uiState.currencySymbols[target.currencyCode]),
+            amountText = target.amount?.let { formatMoney(it, target.currencyCode, uiState.currencySymbols[target.currencyCode]) }
+                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
             dueDate = target.dueDate,
             today = LocalDate.now(),
             onConfirm = onConfirmMarkPaid,
@@ -416,7 +417,7 @@ internal fun OccurrenceRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
-            }
+            } ?: Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
             Text(
                 text = DateLabels.formatDate(occ.date, FormatStyle.MEDIUM),
                 style = MaterialTheme.typography.bodySmall,

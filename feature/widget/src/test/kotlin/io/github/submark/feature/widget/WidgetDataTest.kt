@@ -170,4 +170,13 @@ class WidgetDataTest {
         assertThat(missing.budgetUsage).isNull()
         assertThat(missing.budgetRateMissing).isTrue()
     }
+
+    @Test fun missingFixedShareStaysUnknownInRowsAndTotals() {
+        val items = listOf(sub("s").copy(isShared = true))
+        val shares = mapOf("s" to null)
+        val upcoming = WidgetData.upcoming(items, today, 1, identity, userShares = shares)
+        assertThat(upcoming.rows.single().amount).isNull()
+        assertThat(upcoming.total).isNull()
+        assertThat(WidgetData.spendingSummary(items, today, null, identity, userShares = shares).projectedThisMonth).isNull()
+    }
 }

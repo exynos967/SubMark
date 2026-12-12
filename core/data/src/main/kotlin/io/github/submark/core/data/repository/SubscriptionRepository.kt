@@ -27,7 +27,7 @@ data class SubscriptionItem(
     val id: String get() = subscription.id
 
     /** What one cycle costs the user: their share of a shared subscription, else the price. */
-    val ownPrice: BigDecimal get() = userShare ?: subscription.price
+    val ownPrice: BigDecimal? get() = userShare ?: subscription.price.takeUnless { subscription.isShared }
 }
 
 /** Read side for subscriptions. Mutations go through `SubscriptionService`. */

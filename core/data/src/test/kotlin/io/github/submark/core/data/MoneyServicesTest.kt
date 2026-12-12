@@ -189,6 +189,10 @@ class MoneyServicesTest {
         h.shared.setSplitMode(id, SplitMode.FIXED_AMOUNT).orFail()
         val creator = h.db.sharedDao().getMembers(id).single().copy(fixedAmount = BigDecimal("12"), paymentCurrencyCode = "XYZ")
         h.shared.updateMember(creator).orFail()
+        val missing = h.shared.observeUserShares().first()
+        assertThat(missing).containsKey(id)
+        assertThat(missing[id]).isNull()
+        assertThat(h.shared.userShare(id)).isNull()
         assertThat(h.subscriptions.markPaid(id, false).errorOrNull()).isEqualTo(DataError.RateUnavailable("XYZ"))
         assertThat(h.subscriptions.processDue().walletFailures.single().error).isEqualTo(DataError.RateUnavailable("XYZ"))
         assertThat(h.db.paymentDao().getAll()).isEmpty()
@@ -263,5 +267,34 @@ class MoneyServicesTest {
         assertThat(dao.getHistorical(monday.minusDays(2), "EUR")).isNull()
         assertThat(dao.getHistorical(monday.minusDays(1), "EUR")).isNull()
         assertThat(dao.getHistorical(monday.plusDays(1), "EUR")!!.usdRate).isEqualTo(BigDecimal("2"))
+    }
+
+    @Test fun initiallyUnchargedRecordsRetainWalletAndChargeOnlyOnSuccessfulEdit() = runTest {
+        val thirty = BigDecimal("30")
+        for (status in PaymentStatus.entries) {
+            val wallet = h.wallets.create("Card $status", WalletKind.BALANCE_TRACKED, "USD", BigDecimal.TEN).orFail()
+            val id = h.create(SubscriptionDraft(h.subscription()))
+            val initial = if (status == PaymentStatus.SUCCESS) BigDecimal.ZERO else thirty
+            val record = h.payments.add(NewPayment(id, initial, "USD", h.time.today, status, walletId = wallet.id)).orFail().record
+            assertThat(record.walletId).isEqualTo(wallet.id)
+            assertThat(record.walletTransactionId).isNull()
+            val edit = PaymentEdit(record.id, thirty, "USD", record.paymentDate, PaymentStatus.SUCCESS, false)
+            assertThat(h.payments.edit(edit).errorOrNull()).isInstanceOf(DataError.InsufficientFunds::class.java)
+            assertThat(h.payments.get(record.id)).isEqualTo(record)
+            assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal.TEN)
+            h.wallets.topUp(wallet.id, BigDecimal("20")).orFail()
+            assertThat(h.payments.edit(edit).orFail().walletTransactionId).isNotNull()
+            assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal.ZERO)
+        }
+    }
+
+    @Test fun coverageUsesJanuaryAnchorAfterFebruaryAndCapsAtEnd() = runTest {
+        val wallet = h.wallets.create("Card", WalletKind.BALANCE_TRACKED, "USD", BigDecimal("20")).orFail()
+        val anchor = LocalDate.of(2026, 1, 31)
+        val sub = h.subscription(start = anchor).copy(cycleAnchorDate = anchor, nextPaymentDate = anchor.plusMonths(1))
+        fun until(end: LocalDate?) = WalletService.coverage(sub.copy(endDate = end), wallet, CurrencyConverter(emptyMap()), 1, sub.price).coversUntil
+        assertThat(until(null)).isEqualTo(LocalDate.of(2026, 3, 31))
+        assertThat(until(h.time.today)).isEqualTo(h.time.today)
+        assertThat(until(anchor)).isNull()
     }
 }

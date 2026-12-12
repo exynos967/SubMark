@@ -102,13 +102,15 @@ class ExportService @Inject internal constructor(
         } catch (e: IllegalArgumentException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         }
-        if (bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) }) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
-        }
-        if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
-        }
+        validateBundle(bundle)?.let { return DataResult.Failure(it) }
         return DataResult.Success(bundle)
+    }
+
+    private fun validateBundle(bundle: ExportBundle): DataError? = when {
+        bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name")
+        bundle.paymentRecords.any { it.amount.signum() < 0 } -> DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "negative payment amount")
+        bundle.exportVersion > ExportBundle.CURRENT_VERSION -> DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString())
+        else -> null
     }
 
     /**
@@ -121,12 +123,7 @@ class ExportService @Inject internal constructor(
         photoBytes: Map<String, ByteArray> = emptyMap(),
         beforeCommit: (suspend () -> Unit)? = null,
     ): DataResult<ImportResult> = importMutex.withLock {
-        if (bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) }) {
-            return@withLock DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
-        }
-        if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
-            return@withLock DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
-        }
+        validateBundle(bundle)?.let { return@withLock DataResult.Failure(it) }
         try {
             withContext(Dispatchers.IO) {
                 val obsoleteKeys = mutableSetOf<String>()

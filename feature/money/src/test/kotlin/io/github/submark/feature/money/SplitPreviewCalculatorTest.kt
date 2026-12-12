@@ -35,9 +35,9 @@ class SplitPreviewCalculatorTest {
         val alice = preview.shares.first { it.member.id == "m1" }
         val bob = preview.shares.first { it.member.id == "m2" }
         val carol = preview.shares.first { it.member.id == "m3" }
-        assertThat(alice.share.compareTo(BigDecimal("10.00"))).isEqualTo(0)
-        assertThat(bob.share.compareTo(BigDecimal("10.00"))).isEqualTo(0)
-        assertThat(carol.share.compareTo(BigDecimal("10.00"))).isEqualTo(0)
+        assertThat(alice.share!!.compareTo(BigDecimal("10.00"))).isEqualTo(0)
+        assertThat(bob.share!!.compareTo(BigDecimal("10.00"))).isEqualTo(0)
+        assertThat(carol.share!!.compareTo(BigDecimal("10.00"))).isEqualTo(0)
     }
 
     @Test
@@ -63,8 +63,8 @@ class SplitPreviewCalculatorTest {
         val m1 = member("m1", "A", isCreator = true, ratio = BigDecimal(75))
         val m2 = member("m2", "B", ratio = BigDecimal(25))
         val preview = SplitPreviewCalculator.compute(total, "USD", SplitMode.RATIO, listOf(m1, m2), converter)
-        assertThat(preview.shares.first { it.member == m1 }.share.compareTo(BigDecimal("22.50"))).isEqualTo(0)
-        assertThat(preview.shares.first { it.member == m2 }.share.compareTo(BigDecimal("7.50"))).isEqualTo(0)
+        assertThat(preview.shares.first { it.member == m1 }.share!!.compareTo(BigDecimal("22.50"))).isEqualTo(0)
+        assertThat(preview.shares.first { it.member == m2 }.share!!.compareTo(BigDecimal("7.50"))).isEqualTo(0)
     }
 
     @Test
@@ -72,7 +72,7 @@ class SplitPreviewCalculatorTest {
         val m1 = member("m1", "A", isCreator = true)
         val m2 = member("m2", "B")
         val preview = SplitPreviewCalculator.compute(total, "USD", SplitMode.CREATOR_PAYS, listOf(m1, m2), converter)
-        assertThat(preview.shares.first { it.member == m2 }.share.signum()).isEqualTo(0)
+        assertThat(preview.shares.first { it.member == m2 }.share!!.signum()).isEqualTo(0)
     }
 
     @Test
@@ -88,6 +88,13 @@ class SplitPreviewCalculatorTest {
         val active = member("m1", "A")
         val inactive = member("m2", "B", status = MemberStatus.INACTIVE)
         val preview = SplitPreviewCalculator.compute(total, "USD", SplitMode.EQUAL, listOf(active, inactive), converter)
-        assertThat(preview.shares.first { it.member == inactive }.share.signum()).isEqualTo(0)
+        assertThat(preview.shares.first { it.member == inactive }.share!!.signum()).isEqualTo(0)
+    }
+
+    @Test fun missingRateDoesNotLookFreeOrProduceARemainder() {
+        val fixed = member("me", "Me", isCreator = true, fixed = BigDecimal.TEN, currency = "EUR")
+        val preview = SplitPreviewCalculator.compute(total, "USD", SplitMode.FIXED_AMOUNT, listOf(fixed), converter)
+        assertThat(preview.shares.single().share).isNull()
+        assertThat(preview.warnings).containsExactly(SplitWarning.FIXED_RATE_MISSING)
     }
 }

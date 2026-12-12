@@ -9,6 +9,7 @@ import io.github.submark.core.data.currency.RateRefreshWorker
 import io.github.submark.core.data.seed.DataSeeder
 import io.github.submark.core.data.service.ProcessDueSummary
 import io.github.submark.core.data.service.SubscriptionService
+import io.github.submark.feature.subscriptions.data.PhotoStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ import javax.inject.Singleton
 class AppStartup @Inject constructor(
     @ApplicationContext private val context: Context,
     private val seeder: DataSeeder,
+    private val photoStorage: PhotoStorage,
     private val subscriptionService: SubscriptionService,
     private val currencyRepository: CurrencyRepository,
     private val startListeners: Set<@JvmSuppressWildcards AppStartListener>,
@@ -42,6 +44,7 @@ class AppStartup @Inject constructor(
     fun start() {
         scope.launch {
             runStep("seed") { seeder.seed() }
+            runStep("stagedPhotos") { photoStorage.finish() }
             _ready.value = true
             runStep("processDue") { _summary.value = subscriptionService.processDue() }
             RateRefreshWorker.schedule(context)

@@ -64,6 +64,7 @@ data class OverviewUiState(
     // ---- Shared math ----
     val paidThisPeriod: BigDecimal = BigDecimal.ZERO,
     val scheduledThisPeriod: BigDecimal = BigDecimal.ZERO,
+    val projectionRateMissing: Boolean = false,
     val periodProjectedTotal: BigDecimal = BigDecimal.ZERO,
     val lifetimeTotal: BigDecimal = BigDecimal.ZERO,
 
@@ -105,7 +106,7 @@ data class OverviewUiState(
 data class MarkTarget(
     val subscriptionId: String,
     val name: String,
-    val amount: BigDecimal,
+    val amount: BigDecimal?,
     val currencyCode: String,
     val dueDate: LocalDate,
 )
@@ -130,7 +131,7 @@ class OverviewViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val markTargetFlow = MutableStateFlow<MarkTarget?>(null)
-    @Volatile private var latestUserShares: Map<String, BigDecimal> = emptyMap()
+    @Volatile private var latestUserShares: Map<String, BigDecimal?> = emptyMap()
     private val snackbarChannel = Channel<SnackbarMessage>(Channel.BUFFERED)
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
 
@@ -170,7 +171,7 @@ class OverviewViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val priceSummary = values[5] as io.github.submark.feature.overview.data.PriceMonitorSummary
                 @Suppress("UNCHECKED_CAST")
-                val userShares = values[6] as Map<String, BigDecimal>
+                val userShares = values[6] as Map<String, BigDecimal?>
                 latestUserShares = userShares
                 buildState(env, subs, payList, curList, converter, wallets, priceSummary, userShares)
             }
@@ -185,7 +186,7 @@ class OverviewViewModel @Inject constructor(
         converter: CurrencyConverter,
         wallets: List<io.github.submark.core.model.Wallet> = emptyList(),
         priceSummary: io.github.submark.feature.overview.data.PriceMonitorSummary? = null,
-        userShares: Map<String, BigDecimal> = emptyMap(),
+        userShares: Map<String, BigDecimal?> = emptyMap(),
     ): OverviewUiState {
         val s = env.settings
         val today = env.today
@@ -261,6 +262,9 @@ class OverviewViewModel @Inject constructor(
             hideDecimalPlaces = s.money.hideDecimalPlaces,
             paidThisPeriod = paidThisPeriod,
             scheduledThisPeriod = scheduledThisPeriod,
+            projectionRateMissing = projection.byDate.any { (date, rows) ->
+                date in periodStart..periodEnd && rows.any { it.subscription.kind == SubscriptionKind.REGULAR && it.amount == null }
+            },
             periodProjectedTotal = paidThisPeriod + scheduledThisPeriod,
             lifetimeTotal = visible
                 .filter { it.kind == SubscriptionKind.LIFETIME }
@@ -303,7 +307,7 @@ class OverviewViewModel @Inject constructor(
         markTargetFlow.value = MarkTarget(
             subscriptionId = sub.id,
             name = sub.name,
-            amount = latestUserShares[sub.id] ?: sub.price,
+            amount = latestUserShares.getOrDefault(sub.id, sub.price.takeUnless { sub.isShared }),
             currencyCode = sub.currencyCode,
             dueDate = occurrence.date,
         )

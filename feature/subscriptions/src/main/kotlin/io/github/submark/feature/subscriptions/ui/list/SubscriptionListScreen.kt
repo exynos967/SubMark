@@ -385,6 +385,7 @@ private fun SummaryStrip(state: SubscriptionListUiState) {
                     )
                 }
             }
+            if (s.shareRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
             if (s.missingRateCodes.isNotEmpty()) {
                 Text(
                     stringResource(R.string.subscriptions_list_summary_missing_rates, s.missingRateCodes.sorted().joinToString()),
@@ -586,7 +587,8 @@ private fun ListDialogs(state: SubscriptionListUiState, actions: SubscriptionLis
             } else {
                 MarkPaidDialog(
                     name = sub.name,
-                    amountText = formatMoney(dialog.item.ownPrice, sub.currencyCode, state.symbols[sub.currencyCode]),
+                    amountText = dialog.item.ownPrice?.let { formatMoney(it, sub.currencyCode, state.symbols[sub.currencyCode]) }
+                        ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                     dueDate = due,
                     today = state.today,
                     onConfirm = { actions.onMarkPaid(dialog.item, it) },

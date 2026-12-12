@@ -200,4 +200,18 @@ class OccurrenceProjectorTest {
         assertThat(day(extras).count { it.scheduled && !it.paid }).isEqualTo(1)
         assertThat(day(extras + payment(s.id, today)).all { it.paid }).isTrue()
     }
+
+    @Test fun hiddenChildKeepsOnlyIndependentPaymentsAndMissingShareStaysUnknown() {
+        val child = sub(id = "child", parentId = "main", anchor = today, next = today)
+        val shared = sub(id = "other", anchor = today, next = today).copy(isShared = true)
+        val own = payment(child.id, today.minusDays(1))
+        val sync = own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        val rows = OccurrenceProjector.project(
+            listOf(child, shared), listOf(own, sync), today.minusDays(1), today, "USD", converter,
+            userShares = mapOf(shared.id to null), includeChildren = false,
+        )
+        assertThat(rows.getValue(own.paymentDate).single().payment).isEqualTo(own)
+        assertThat(rows.getValue(today).single().subscription).isEqualTo(shared)
+        assertThat(rows.getValue(today).single().amount).isNull()
+    }
 }

@@ -1,6 +1,8 @@
 package io.github.submark.core.data
 
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.result.DataError
+import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.service.SubscriptionDraft
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.PaymentKind
@@ -140,5 +142,19 @@ class ExportServiceTest {
 
         h.export.import(conflictingBundle, RestoreMode.REPLACE_MATCHING).orFail()
         assertThat(h.db.tagDao().getTagIds(newSubId)).containsExactly(originalTag.id)
+    }
+
+    @Test fun negativePaymentRejectedBeforeEveryRestoreMode() = runTest {
+        populate()
+        val before = h.export.export()
+        val negative = before.paymentRecords.first().copy(amount = BigDecimal("-0.01"))
+        val invalid = before.copy(paymentRecords = listOf(negative))
+        val decoded = h.export.decode(h.export.encode(invalid))
+        assertThat((decoded.errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        for (mode in RestoreMode.entries) {
+            val result = h.export.import(invalid, mode)
+            assertThat((result.errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+            assertThat(h.export.export().normalized()).isEqualTo(before.normalized())
+        }
     }
 }

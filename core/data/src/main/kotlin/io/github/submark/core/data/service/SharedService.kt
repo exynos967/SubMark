@@ -45,7 +45,7 @@ class SharedService @Inject internal constructor(
      * The user's per-cycle share of every shared subscription, in its own currency. Subscriptions that are not shared
      * are absent: their cost is the full price. Money totals and forecasts count only this share.
      */
-    fun observeUserShares(): Flow<Map<String, BigDecimal>> = combine(
+    fun observeUserShares(): Flow<Map<String, BigDecimal?>> = combine(
         subscriptionDao.observeAll(),
         sharedDao.observeAllConfigs(),
         sharedDao.observeAllMembers(),
@@ -136,12 +136,13 @@ class SharedService @Inject internal constructor(
     }
 
     /** The user's (creator's) share of one cycle, in the subscription currency. Equals the price when not shared. */
-    suspend fun userShare(subscriptionId: String): BigDecimal? = subscriptionDao.get(subscriptionId)?.let { sub ->
-        var missing = false
-        userShareOf(sub) { missing = true }.takeUnless { missing }
-    }
+    suspend fun userShare(subscriptionId: String): BigDecimal? =
+        subscriptionDao.get(subscriptionId)?.let { calculateShare(it) {} }
 
-    internal suspend fun userShareOf(sub: Subscription, onMissing: (String) -> Unit = { abort(DataError.RateUnavailable(it)) }): BigDecimal =
+    internal suspend fun userShareOf(sub: Subscription): BigDecimal =
+        calculateShare(sub) { abort(DataError.RateUnavailable(it)) } ?: abort(DataError.RateUnavailable(sub.currencyCode))
+
+    private suspend fun calculateShare(sub: Subscription, onMissing: (String) -> Unit): BigDecimal? =
         if (!sub.isShared) sub.price else SplitCalculator.userShare(
             sub, sharedDao.getConfig(sub.id), sharedDao.getMembers(sub.id), currencies.converter(), onMissing,
         )

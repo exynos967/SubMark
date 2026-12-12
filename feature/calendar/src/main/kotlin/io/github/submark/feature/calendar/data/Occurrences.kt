@@ -119,14 +119,14 @@ object OccurrenceProjector {
         subs.filter { isProjectable(it) }
             .filter { it.parentId == null || includeChildren }
             .forEach { sub ->
-                val basePrice = userShares[sub.id] ?: sub.price
+                val basePrice = userShares.getOrDefault(sub.id, sub.price)
                 dueDates(sub, from, to).forEach { date ->
                     val list = result.getOrPut(date) { mutableListOf() }
                     val existing = list.firstOrNull { it.subscription.id == sub.id && it.payment?.kind == PaymentKind.REGULAR }
                     if (existing != null) {
                         val index = list.indexOf(existing)
                         list[index] = existing.copy(
-                            amount = existing.amount ?: converter.convert(basePrice, sub.currencyCode, defaultCode),
+                            amount = existing.amount ?: basePrice?.let { converter.convert(it, sub.currencyCode, defaultCode) },
                         )
                     } else {
                         list.add(
@@ -134,7 +134,7 @@ object OccurrenceProjector {
                                 subscription = sub,
                                 category = categoriesById[sub.categoryId],
                                 date = date,
-                                amount = converter.convert(basePrice, sub.currencyCode, defaultCode),
+                                amount = basePrice?.let { converter.convert(it, sub.currencyCode, defaultCode) },
                                 scheduled = true,
                             ),
                         )

@@ -183,7 +183,16 @@ class WalletService @Inject internal constructor(
             val cycles = maxOf(0L, available.divide(perCycle, MathContext.DECIMAL64).setScale(0, RoundingMode.DOWN).toLong())
             val cycle = BillingCalculator.cycleLength(subscription)
             val next = subscription.nextPaymentDate
-            val until = if (cycles > 0 && cycle != null && next != null) BillingCalculator.add(next, cycle, cycles - 1) else null
+            val until = if (cycles > 0 && cycle != null && next != null && next <= (subscription.endDate ?: LocalDate.MAX)) {
+                val anchor = subscription.cycleAnchorDate ?: next
+                val first = BillingCalculator.firstOccurrenceIndex(anchor, cycle, next, inclusive = true)
+                val last = if (BillingCalculator.occurrence(anchor, cycle, first) == next) {
+                    BillingCalculator.occurrence(anchor, cycle, first + cycles - 1)
+                } else {
+                    BillingCalculator.add(next, cycle, cycles - 1)
+                }
+                minOf(last, subscription.endDate ?: last)
+            } else null
             return WalletCoverage(CoverageStatus.FINITE, perCycle, cycles, until, linkedSubscriptionCount)
         }
     }

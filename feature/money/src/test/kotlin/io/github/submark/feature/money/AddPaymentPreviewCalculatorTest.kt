@@ -9,6 +9,7 @@ import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
 import io.github.submark.feature.money.ui.addpayment.AddPaymentPreviewCalculator
 import io.github.submark.feature.money.ui.addpayment.DateEffect
+import io.github.submark.feature.money.ui.addpayment.PaymentForm
 import io.github.submark.feature.money.ui.addpayment.PreviewInput
 import io.github.submark.feature.money.ui.addpayment.TargetProblem
 import org.junit.Test
@@ -143,5 +144,16 @@ class AddPaymentPreviewCalculatorTest {
         val invalid = AddPaymentPreviewCalculator.preview(single, input(adjust = DateAdjustmentMode.NEXT_BILLING, target = end), today)
         assertThat(invalid.endDate).isEqualTo(end)
         assertThat(invalid.targetProblem).isNotNull()
+    }
+
+    @Test fun selectedWalletSurvivesEvenWhenPreviewDoesNotCharge() {
+        for (status in PaymentStatus.entries) {
+            val amount = if (status == PaymentStatus.SUCCESS) BigDecimal.ZERO else BigDecimal.TEN
+            val form = PaymentForm(amountText = amount.toPlainString(), payWithWallet = true, walletId = "cash", status = status)
+            val preview = AddPaymentPreviewCalculator.preview(sub(), input(status = status, amount = amount, wallet = true), today)
+            assertThat(preview.walletChargeApplies).isFalse()
+            assertThat(form.selectedWalletId).isEqualTo("cash")
+            assertThat(form.copy(payWithWallet = false).selectedWalletId).isNull()
+        }
     }
 }

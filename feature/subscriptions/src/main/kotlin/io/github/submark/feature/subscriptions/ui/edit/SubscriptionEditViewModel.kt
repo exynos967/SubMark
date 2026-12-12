@@ -344,7 +344,7 @@ class SubscriptionEditViewModel @Inject constructor(
             session.update { it.copy(removedPhotos = it.removedPhotos + (photo.id to photo.fileName)) }
         } else {
             session.update { it.copy(pendingPhotos = it.pendingPhotos - photo.fileName) }
-            viewModelScope.launch { photoStorage.delete(listOf(photo.fileName)) }
+            viewModelScope.launch { photoStorage.discard(listOf(photo.fileName)) }
         }
     }
 
@@ -373,6 +373,11 @@ class SubscriptionEditViewModel @Inject constructor(
             snackbarChannel.send(SnackbarMessage(problems.first().toUiText()))
             return
         }
+        if (s.pendingPhotos.isNotEmpty() && !photoStorage.ready(s.pendingPhotos)) {
+            session.update { it.copy(saving = false) }
+            snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_photo_failed)))
+            return
+        }
         val draft = SubscriptionFormLogic.buildDraft(form, s.base, fields, time.today(), time.now(), allowDuplicate)
             .copy(addedPhotos = s.pendingPhotos, removedPhotoIds = s.removedPhotos.keys)
         val result: DataResult<String> = if (isEdit) {
@@ -386,9 +391,10 @@ class SubscriptionEditViewModel @Inject constructor(
         when (result) {
             is DataResult.Success -> {
                 session.update { it.copy(pendingPhotos = emptyList(), removedPhotos = emptyMap(), initial = it.form) }
-                if (s.removedPhotos.isNotEmpty()) {
+                if (s.pendingPhotos.isNotEmpty() || s.removedPhotos.isNotEmpty()) {
                     try {
-                        photoStorage.delete(s.removedPhotos.values)
+                        if (s.pendingPhotos.isNotEmpty()) photoStorage.finish(s.pendingPhotos)
+                        if (s.removedPhotos.isNotEmpty()) photoStorage.delete(s.removedPhotos.values)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -419,7 +425,7 @@ class SubscriptionEditViewModel @Inject constructor(
         session.update { it.copy(saving = true, pendingPhotos = emptyList(), removedPhotos = emptyMap(), initial = it.form) }
         viewModelScope.launch {
             try {
-                if (pending.isNotEmpty()) photoStorage.delete(pending)
+                if (pending.isNotEmpty()) photoStorage.discard(pending)
                 eventChannel.send(EditEvent.Close)
             } catch (e: CancellationException) {
                 throw e

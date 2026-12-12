@@ -176,13 +176,13 @@ class FinancialDetailViewModel @Inject constructor(
     /** Recurring cost per month at current prices, counting only the user's share of shared subscriptions. */
     private suspend fun computeTheoretical(
         items: List<io.github.submark.core.model.Subscription>,
-        userShares: Map<String, BigDecimal>,
+        userShares: Map<String, BigDecimal?>,
         defaultCode: String,
     ): BigDecimal? {
         val converter = currencies.converter()
         var acc: BigDecimal? = null
         items.forEach { sub ->
-            val monthly = CostCalculator.monthlyOf(sub, userShares[sub.id] ?: sub.price) ?: return@forEach
+            val monthly = CostCalculator.monthlyOf(sub, userShares.getOrDefault(sub.id, sub.price) ?: return@forEach) ?: return@forEach
             val converted = converter.convert(monthly, sub.currencyCode, defaultCode) ?: return@forEach
             acc = (acc ?: BigDecimal.ZERO) + converted
         }

@@ -149,7 +149,7 @@ class PaymentService @Inject internal constructor(
             val txn = ledger.charge(walletId, record.amount, record.currencyCode, WalletLedger.Link(record.subscriptionId, record.id))
             record.copy(walletId = walletId, walletTransactionId = txn.id)
         } else {
-            record.copy(walletId = walletId)
+            record.copy(walletId = walletId, walletTransactionId = null)
         }
         paymentDao.upsert(saved)
         return saved

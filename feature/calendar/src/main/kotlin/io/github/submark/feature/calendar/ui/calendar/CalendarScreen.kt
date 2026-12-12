@@ -275,7 +275,8 @@ private fun CalendarScreen(
     nativeState.markTarget?.let { target ->
         MarkPaidDialog(
             name = target.name,
-            amountText = formatMoney(target.amount, target.currencyCode, nativeState.currencySymbols[target.currencyCode]),
+            amountText = target.amount?.let { formatMoney(it, target.currencyCode, nativeState.currencySymbols[target.currencyCode]) }
+                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
             dueDate = target.dueDate,
             today = scenario?.today ?: LocalDate.now(),
             onConfirm = onConfirmMarkPaid,
@@ -738,7 +739,7 @@ private fun TimelineRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
+            } ?: Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
         }
 
         // Mark-paid indicator

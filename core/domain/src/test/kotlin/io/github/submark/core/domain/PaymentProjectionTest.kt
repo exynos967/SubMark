@@ -317,4 +317,14 @@ class PaymentProjectionTest {
             assertThat(report.byDate.getValue(today).single().payment).isEqualTo(own)
         }
     }
+
+    @Test fun missingShareIsNeitherFreeNorTheFullSubscriptionPrice() {
+        val shared = sub(anchor = today, next = today).copy(isShared = true)
+        fun due(share: BigDecimal?) = PaymentProjection.project(
+            listOf(shared), emptyList(), today, today, today, "USD", identity, mapOf(shared.id to share),
+        ).byDate.getValue(today).single()
+        assertThat(due(null).amount).isNull()
+        assertThat(due(BigDecimal.ZERO).amount).isEqualTo(BigDecimal.ZERO)
+        assertThat(due(BigDecimal.ONE).amount).isEqualTo(BigDecimal.ONE)
+    }
 }

@@ -48,7 +48,7 @@ import javax.inject.Inject
 data class MarkTarget(
     val subscriptionId: String,
     val name: String,
-    val amount: BigDecimal,
+    val amount: BigDecimal?,
     val currencyCode: String,
     val dueDate: LocalDate,
 )
@@ -82,7 +82,7 @@ class CalendarViewModel @Inject constructor(
 
     private val scenarioFlow = MutableStateFlow<CalendarScenario?>(null)
     private val markTargetFlow = MutableStateFlow<MarkTarget?>(null)
-    @Volatile private var latestUserShares: Map<String, BigDecimal> = emptyMap()
+    @Volatile private var latestUserShares: Map<String, BigDecimal?> = emptyMap()
     private val snackbarChannel = Channel<SnackbarMessage>(Channel.BUFFERED)
     val snackbars: Flow<SnackbarMessage> = snackbarChannel.receiveAsFlow()
 
@@ -140,15 +140,14 @@ class CalendarViewModel @Inject constructor(
         payList: List<PaymentRecord>,
         curList: List<Currency>,
         converter: io.github.submark.core.domain.CurrencyConverter,
-        userShares: Map<String, java.math.BigDecimal>,
+        userShares: Map<String, BigDecimal?>,
     ): CalendarUiState {
         val s = env.settings
         val scenario = env.scenario
         val includeChildren = s.subscriptions.showChildSubscriptions
-        val visible = subs.filter { includeChildren || it.parentId == null }
         val byDate = OccurrenceProjector.project(
-            subs = visible,
-            payments = payList.filter { p -> visible.any { v -> v.id == p.subscriptionId } },
+            subs = subs,
+            payments = payList,
             from = scenario.range().first,
             to = scenario.range().second,
             defaultCode = s.money.defaultCurrencyCode,
@@ -216,7 +215,7 @@ class CalendarViewModel @Inject constructor(
         markTargetFlow.value = MarkTarget(
             subscriptionId = sub.id,
             name = sub.name,
-            amount = latestUserShares[sub.id] ?: sub.price,
+            amount = latestUserShares.getOrDefault(sub.id, sub.price.takeUnless { sub.isShared }),
             currencyCode = sub.currencyCode,
             dueDate = occurrence.date,
         )

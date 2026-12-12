@@ -323,8 +323,8 @@ fun SubscriptionDetailScreen(
         DeleteDialog(delete, onDelete = actions.onDelete, onDismiss = actions.onDismissDelete)
     }
 
-    val trialEnd = BillingCalculator.trialEndDate(sub)
-    if (trialEnd != null && DetailLogic.isTrialEnded(sub, state.today) && !state.transient.trialPromptDismissed &&
+    val trialEnd = BillingCalculator.resolvableTrialEnd(sub, state.today)
+    if (trialEnd != null && !state.transient.trialPromptDismissed &&
         dialog == null && state.transient.deleteDialog == null && !busy
     ) {
         TrialEndedDialog(

@@ -105,8 +105,7 @@ object PaymentProjection {
             .filter { counts(it) }
             .filter { includeChildren || it.parentId == null }
             .forEach { sub ->
-                val userShare = userShares[sub.id]
-                val basePrice = userShare ?: sub.price
+                val basePrice = userShares.getOrDefault(sub.id, sub.price)
                 val cycle = BillingCalculator.cycleLength(sub) ?: return@forEach
                 val anchor = when {
                     sub.isSingleCycle -> sub.nextPaymentDate
@@ -134,7 +133,7 @@ object PaymentProjection {
                             PaymentOccurrence(
                                 subscription = sub,
                                 date = date,
-                                amount = converter.convert(basePrice, sub.currencyCode, defaultCode),
+                                amount = basePrice?.let { converter.convert(it, sub.currencyCode, defaultCode) },
                                 scheduled = true,
                             ),
                         )

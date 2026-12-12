@@ -5,6 +5,7 @@ import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.service.ExtendBy
+import io.github.submark.core.data.service.NewPayment
 import io.github.submark.core.data.service.SubscriptionDraft
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.model.BundlePaymentSyncMode
@@ -19,6 +20,7 @@ import io.github.submark.core.model.PaymentSource
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
+import io.github.submark.core.model.WalletKind
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -393,5 +395,61 @@ class SubscriptionServiceTest {
         assertThat(result.expiredIds).isEmpty()
         assertThat(h.get(expired).name).isEqualTo("Extended")
         assertThat(h.get(expired).status).isEqualTo(SubscriptionStatus.ACTIVE)
+    }
+
+    @Test fun trialOutsideTermOrPausedCannotCharge() = runTest {
+        val start = LocalDate.of(2026, 1, 1)
+        val wallet = h.wallets.create("Trial", WalletKind.BALANCE_TRACKED, "USD", BigDecimal("50")).orFail()
+        val trial = h.subscription(start = start, renewal = RenewalType.TRIAL, walletId = wallet.id)
+            .copy(trialStartDate = start, trialDays = 7)
+        val expired = h.create(SubscriptionDraft(trial.copy(endDate = start.plusDays(4))))
+        val paused = h.create(SubscriptionDraft(trial))
+        h.subscriptions.pause(paused).orFail()
+        for (id in listOf(expired, paused)) {
+            assertThat(h.subscriptions.resolveTrial(id, RenewalType.AUTO).errorOrNull()).isEqualTo(DataError.Invalid(InvalidReason.NOT_IN_TRIAL))
+            assertThat(h.get(id).renewalType).isEqualTo(RenewalType.TRIAL)
+        }
+        assertThat(h.db.paymentDao().getAll()).isEmpty()
+        assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal("50"))
+    }
+
+    @Test fun laterRegularPaymentResolvesTrialWithoutRewindingOrChargingAgain() = runTest {
+        val end = LocalDate.of(2026, 1, 1)
+        h.time.today = end.plusMonths(1)
+        val wallet = h.wallets.create("Trial", WalletKind.BALANCE_TRACKED, "USD", BigDecimal("50")).orFail()
+        val id = h.create(SubscriptionDraft(h.subscription(start = end.minusDays(7), renewal = RenewalType.TRIAL, walletId = wallet.id)
+            .copy(trialStartDate = end.minusDays(7), trialDays = 7)))
+        val paid = h.payments.add(NewPayment(id, BigDecimal.TEN, "USD", h.time.today, walletId = wallet.id)).orFail().record
+        val before = h.get(id)
+        val result = h.subscriptions.resolveTrial(id, RenewalType.AUTO).orFail()
+        assertThat(result.paymentRecordId).isEqualTo(paid.id)
+        assertThat(result.nextPaymentDate).isEqualTo(end.plusMonths(2))
+        assertThat(h.subscriptions.processDue().autoMarkedCount).isEqualTo(0)
+        val after = h.get(id)
+        assertThat(after).isEqualTo(before.copy(renewalType = RenewalType.AUTO, updatedAt = after.updatedAt))
+        assertThat(h.db.paymentDao().getAll()).containsExactly(paid)
+        assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal("40"))
+    }
+
+    @Test fun expiredSingleCycleRestartsOnBothActivationPaths() = runTest {
+        val start = h.time.today
+        val ids = List(2) {
+            val id = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)
+                .copy(isSingleCycle = true, endDate = start.plusDays(10))))
+            h.subscriptions.pause(id).orFail()
+            id
+        }
+        h.time.today = start.plusMonths(1)
+        h.subscriptions.activate(ids.first()).orFail()
+        h.subscriptions.update(SubscriptionDraft(h.get(ids.last()).copy(status = SubscriptionStatus.ACTIVE))).orFail()
+        for (id in ids) {
+            val sub = h.get(id)
+            assertThat(sub.startDate).isEqualTo(h.time.today)
+            assertThat(sub.cycleAnchorDate).isEqualTo(h.time.today)
+            assertThat(sub.endDate).isEqualTo(h.time.today.plusDays(10))
+            assertThat(sub.nextPaymentDate).isEqualTo(sub.endDate)
+        }
+        assertThat(h.subscriptions.processDue().autoMarkedCount).isEqualTo(0)
+        assertThat(h.db.paymentDao().getAll()).isEmpty()
     }
 }

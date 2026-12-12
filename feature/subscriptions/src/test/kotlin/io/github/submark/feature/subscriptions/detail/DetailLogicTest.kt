@@ -172,6 +172,8 @@ class DetailLogicTest {
     fun trialEnded_whenTrialEndReached() {
         val s = sub(renewal = RenewalType.TRIAL).copy(trialStartDate = today.minusDays(7), trialDays = 7)
         assertThat(DetailLogic.isTrialEnded(s, today)).isTrue()
+        assertThat(DetailLogic.isTrialEnded(s.copy(status = SubscriptionStatus.PAUSED), today)).isFalse()
+        assertThat(DetailLogic.isTrialEnded(s.copy(endDate = today.minusDays(1)), today)).isFalse()
         assertThat(DetailLogic.isTrialEnded(s, today.minusDays(1))).isFalse()
         assertThat(DetailLogic.trialDaysLeft(s, today.minusDays(3))).isEqualTo(3L)
     }
@@ -180,6 +182,8 @@ class DetailLogicTest {
     fun nextDateAfterActivation_skipsMissedCycles() {
         val s = sub(start = LocalDate.of(2026, 1, 5), anchor = LocalDate.of(2026, 1, 5), next = LocalDate.of(2026, 2, 5), status = SubscriptionStatus.PAUSED)
         assertThat(DetailLogic.nextDateAfterActivation(s, today)).isEqualTo(LocalDate.of(2026, 4, 5))
+        val single = s.copy(isSingleCycle = true, endDate = s.nextPaymentDate)
+        assertThat(DetailLogic.nextDateAfterActivation(single, today)).isEqualTo(today.plusDays(31))
         val future = s.copy(nextPaymentDate = LocalDate.of(2026, 3, 20))
         assertThat(DetailLogic.nextDateAfterActivation(future, today)).isEqualTo(LocalDate.of(2026, 3, 20))
     }

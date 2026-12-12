@@ -108,6 +108,23 @@ object BillingCalculator {
     fun trialEndDate(sub: Subscription): LocalDate? =
         if (sub.trialStartDate != null && sub.trialDays != null) sub.trialStartDate!!.plusDays(sub.trialDays!!.toLong()) else null
 
+    fun resolvableTrialEnd(sub: Subscription, today: LocalDate): LocalDate? {
+        if (sub.kind != SubscriptionKind.REGULAR || sub.status != SubscriptionStatus.ACTIVE || sub.renewalType != RenewalType.TRIAL) return null
+        return trialEndDate(sub)?.takeIf { it <= today && it <= (sub.endDate ?: LocalDate.MAX) }
+    }
+
+    /** Restart an expired single cycle with its original duration, without charging the missed end. */
+    fun restartSingleCycle(sub: Subscription, today: LocalDate): Subscription? {
+        val end = sub.endDate ?: return null
+        val span = ChronoUnit.DAYS.between(sub.startDate, end)
+        if (!sub.isSingleCycle || span <= 0) return null
+        val newEnd = today.plusDays(span)
+        return sub.copy(
+            status = SubscriptionStatus.ACTIVE, pausedAt = null, startDate = today, endDate = newEnd,
+            cycleAnchorDate = today, nextPaymentDate = newEnd.takeIf { sub.renewalType == RenewalType.AUTO },
+        )
+    }
+
     data class InitialSchedule(
         val anchor: LocalDate,
         val nextPaymentDate: LocalDate?,

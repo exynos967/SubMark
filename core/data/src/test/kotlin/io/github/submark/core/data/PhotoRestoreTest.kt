@@ -3,6 +3,7 @@ package io.github.submark.core.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.backup.PhotoStaging
 import io.github.submark.core.data.backup.RESTORE_STAGING_DIR
 import io.github.submark.core.data.result.DataError
 import io.github.submark.core.model.ExportBundle
@@ -162,5 +163,33 @@ class PhotoRestoreTest {
         assertThat(failure).isInstanceOf(CancellationException::class.java)
         assertThat(original.readText()).isEqualTo("local")
         assertThat(h.db.subscriptionExtrasDao().getAllPhotos()).containsExactly(local)
+    }
+
+    @Test fun editStagingPublishesOnlyCommittedFilesAndRecoversInterruptedSave() = runTest {
+        val cache = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val staging = PhotoStaging(cache, files)
+        val pending = staging.create("pending.jpg")!!
+        pending.writeText("new")
+        assertThat(pending.parentFile).isEqualTo(File(cache, "photo-staging"))
+        assertThat(File(dir, pending.name).exists()).isFalse()
+        assertThat(staging.ready(listOf(pending.name))).isTrue()
+        assertThat(staging.ready(listOf(original.name))).isFalse()
+        assertThat(staging.file("../image.jpg")).isNull()
+        val discarded = staging.create("discard.jpg")!!
+        staging.discard(listOf(discarded.name))
+        assertThat(discarded.exists()).isFalse()
+        val abandoned = staging.create("abandoned.jpg")!!
+        h.extras.addPhoto(local.subscriptionId, pending.name).orFail()
+        h.extras.finishStagedPhotos(staging, listOf(pending.name))
+        assertThat(File(dir, pending.name).readText()).isEqualTo("new")
+        assertThat(pending.exists()).isFalse()
+        assertThat(abandoned.exists()).isTrue()
+        val late = staging.create("late.jpg")!!
+        late.writeText("recovered")
+        h.extras.addPhoto(local.subscriptionId, late.name).orFail()
+        h.extras.finishStagedPhotos(PhotoStaging(cache, files))
+        assertThat(File(dir, late.name).readText()).isEqualTo("recovered")
+        assertThat(abandoned.exists()).isFalse()
+        assertThat(original.readText()).isEqualTo("local")
     }
 }

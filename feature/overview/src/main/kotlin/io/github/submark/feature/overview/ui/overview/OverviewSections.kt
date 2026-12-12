@@ -116,13 +116,14 @@ internal fun HeroSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    formatMoney(projected, code, symbols[code]),
+                    if (uiState.projectionRateMissing) stringResource(io.github.submark.core.ui.R.string.ui_rate_missing)
+                    else formatMoney(projected, code, symbols[code]),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
             // Split note
-            Text(
+            if (!uiState.projectionRateMissing) Text(
                 stringResource(
                     R.string.overview_hero_split,
                     formatMoney(paid, code, symbols[code]),
@@ -295,7 +296,7 @@ internal fun RecentPaymentsSection(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
-                    }
+                    } ?: Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
                 }
                 HorizontalDivider()
             }

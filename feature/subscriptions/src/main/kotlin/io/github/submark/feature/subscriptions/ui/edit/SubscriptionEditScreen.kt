@@ -99,6 +99,7 @@ import io.github.submark.feature.subscriptions.data.PhotoStorage
 import io.github.submark.feature.subscriptions.ui.common.IconResultEffect
 import io.github.submark.feature.subscriptions.ui.common.TagPickerSheet
 import io.github.submark.feature.subscriptions.ui.common.toUiText
+import io.github.submark.core.data.backup.PhotoStaging
 import io.github.submark.core.data.backup.safePhotoFile
 import java.io.File
 import java.time.LocalDate
@@ -882,13 +883,14 @@ private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionFor
 private fun PhotosSection(photos: List<FormPhoto>, actions: EditActions) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dir = remember(context) { File(context.filesDir, PhotoStorage.PHOTO_DIR) }
+    val staging = remember(context) { PhotoStaging(context.cacheDir, context.filesDir) }
     Text(stringResource(R.string.subscriptions_edit_photos), style = MaterialTheme.typography.titleSmall)
     HintText(stringResource(R.string.subscriptions_edit_photos_hint))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(photos, key = { it.id ?: it.fileName }) { photo ->
             Box(Modifier.size(88.dp)) {
                 AsyncImage(
-                    model = safePhotoFile(dir, photo.fileName),
+                    model = if (photo.id == null) staging.file(photo.fileName) else safePhotoFile(dir, photo.fileName),
                     contentDescription = stringResource(R.string.subscriptions_edit_photo),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),

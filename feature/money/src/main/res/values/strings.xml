@@ -247,7 +247,7 @@
     <string name="money_shared_warn_ratio">The ratios add up to %1$s%%; they should total 100%%.</string>
     <string name="money_shared_warn_excess">Members pay %1$s more than the price.</string>
     <string name="money_shared_warn_remaining">%1$s of the price is not covered by anyone.</string>
-    <string name="money_shared_warn_rate">Some fixed amounts could not be converted and count as zero.</string>
+    <string name="money_shared_warn_rate">Some fixed amounts need an exchange rate. Payment is blocked until rates are available.</string>
     <string name="money_shared_description">Description</string>
     <string name="money_shared_description_hint">e.g. Shared with my flatmates</string>
     <string name="money_shared_description_saved">Description saved</string>

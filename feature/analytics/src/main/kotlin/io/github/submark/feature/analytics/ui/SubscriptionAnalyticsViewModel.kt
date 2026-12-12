@@ -81,7 +81,8 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
             val cycle = BillingCalculator.cycleLength(sub)
             // A shared subscription costs the user only their share.
             val price = item.ownPrice
-            val lifecycle = lifecycleNumbers(
+            val monthly = if (price == null) null else cycle?.let { CostCalculator.monthly(price, it) }
+            val lifecycle = if (price == null) null else lifecycleNumbers(
                 payments = points,
                 startDate = sub.startDate,
                 today = today,
@@ -98,11 +99,11 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
                 trialEndDate = BillingCalculator.trialEndDate(sub),
                 paused = sub.status == SubscriptionStatus.PAUSED,
                 projectedCurrentCycle = price,
-                projectedWeekly = cycle?.let { CostCalculator.weekly(price, it) },
-                projectedMonthly = cycle?.let { CostCalculator.monthly(price, it) },
-                projectedQuarterly = cycle?.let { CostCalculator.monthly(price, it).multiply(BigDecimal(3)) },
-                projectedSemiAnnual = cycle?.let { CostCalculator.monthly(price, it).multiply(BigDecimal(6)) },
-                projectedAnnual = cycle?.let { CostCalculator.annualize(price, it) },
+                projectedWeekly = if (price == null) null else cycle?.let { CostCalculator.weekly(price, it) },
+                projectedMonthly = monthly,
+                projectedQuarterly = monthly?.multiply(BigDecimal(3)),
+                projectedSemiAnnual = monthly?.multiply(BigDecimal(6)),
+                projectedAnnual = if (price == null) null else cycle?.let { CostCalculator.annualize(price, it) },
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionAnalyticsUiState())

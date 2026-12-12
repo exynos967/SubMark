@@ -15,15 +15,20 @@ object SplitCalculator {
 
     /**
      * The user's (creator's) per-cycle share of [sub], in its currency; the full price when it is not shared or the
-     * sharing setup is incomplete.
+     * sharing setup is incomplete. Null means a fixed amount could not be converted.
      */
     fun userShare(
         sub: Subscription, config: SharedConfig?, members: List<SharedMember>, converter: CurrencyConverter,
         onMissingRate: (String) -> Unit = {},
-    ): BigDecimal {
+    ): BigDecimal? {
         if (!sub.isShared || config == null) return sub.price
         val creator = members.firstOrNull { it.isCreator } ?: return sub.price
-        val normalized = normalizeFixed(members, config.splitMode, sub.currencyCode, converter, onMissingRate)
+        var missing = false
+        val normalized = normalizeFixed(members, config.splitMode, sub.currencyCode, converter) {
+            missing = true
+            onMissingRate(it)
+        }
+        if (missing) return null
         return shares(sub.price, config.splitMode, normalized)[creator.id] ?: sub.price
     }
 

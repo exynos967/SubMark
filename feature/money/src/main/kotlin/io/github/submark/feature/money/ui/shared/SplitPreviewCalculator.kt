@@ -9,7 +9,7 @@ import java.math.BigDecimal
 
 enum class SplitWarning { NO_ACTIVE_MEMBERS, NO_CREATOR, RATIO_MISMATCH, FIXED_EXCESS, FIXED_REMAINING, FIXED_RATE_MISSING }
 
-data class MemberShare(val member: SharedMember, val share: BigDecimal)
+data class MemberShare(val member: SharedMember, val share: BigDecimal?)
 
 data class SplitPreview(
     val mode: SplitMode,
@@ -25,7 +25,7 @@ data class SplitPreview(
 
 /**
  * Per-member shares of one cycle in the subscription currency, via [SplitCalculator]. Fixed amounts kept in a
- * member's own payment currency are converted first; members whose amount can't be converted count as zero.
+ * member's own payment currency are converted first; unavailable conversions have no share.
  */
 object SplitPreviewCalculator {
 
@@ -47,15 +47,18 @@ object SplitPreviewCalculator {
             if (members.none { it.isCreator }) add(SplitWarning.NO_CREATOR)
             if (active > 0 && mode == SplitMode.RATIO && !SplitCalculator.isRatioValid(members)) add(SplitWarning.RATIO_MISMATCH)
             if (active > 0 && mode == SplitMode.FIXED_AMOUNT) {
-                if (difference.signum() > 0) add(SplitWarning.FIXED_EXCESS)
-                if (difference.signum() < 0) add(SplitWarning.FIXED_REMAINING)
+                if (!rateMissing && difference.signum() > 0) add(SplitWarning.FIXED_EXCESS)
+                if (!rateMissing && difference.signum() < 0) add(SplitWarning.FIXED_REMAINING)
                 if (rateMissing) add(SplitWarning.FIXED_RATE_MISSING)
             }
         }
         return SplitPreview(
             mode = mode,
             total = total,
-            shares = members.map { MemberShare(it, shares[it.id] ?: BigDecimal.ZERO) },
+            shares = members.mapIndexed { index, member ->
+                val missing = member.fixedAmount != null && normalized[index].fixedAmount == null
+                MemberShare(member, shares[member.id].takeUnless { missing })
+            },
             activeCount = active,
             ratioTotal = ratioTotal,
             fixedDifference = difference,
