@@ -19,6 +19,7 @@ data class PasscodeFlowState(
     val errorCount: Int = 0,
     val shakeKey: Int = 0,
     val busy: Boolean = false,
+    val persisting: Boolean = false,
 )
 
 /** Pure transitions of the passcode dialog that do not need the stored hash. */

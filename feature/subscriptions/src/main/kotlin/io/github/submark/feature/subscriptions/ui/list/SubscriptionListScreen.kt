@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.list
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -385,6 +387,9 @@ private fun SummaryStrip(state: SubscriptionListUiState) {
                     )
                 }
             }
+            state.iapSummary.forEach { (code, amount) ->
+                Text(stringResource(R.string.subscriptions_iap_total, formatMoney(amount, code, state.symbols[code])))
+            }
             if (s.shareRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
             if (s.missingRateCodes.isNotEmpty()) {
                 Text(
@@ -523,6 +528,7 @@ private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState,
         SubscriptionItemCard(
             item = item,
             list = state.listSettings,
+            extras = state.extras,
             today = state.today,
             symbols = state.symbols,
             variant = if (grid) SubscriptionCardVariant.GRID else SubscriptionCardVariant.LIST,
@@ -621,7 +627,8 @@ private fun ListDialogs(state: SubscriptionListUiState, actions: SubscriptionLis
 internal fun DeleteDialog(dialog: ListDialog.Delete, actions: SubscriptionListActions) {
     val item = dialog.item
     val childCount = if (item.subscription.bundleRole == BundleRole.MAIN) item.children.size else 0
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = actions.onDismissDialog,
         icon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text(stringResource(R.string.subscriptions_list_delete_title, item.subscription.name)) },

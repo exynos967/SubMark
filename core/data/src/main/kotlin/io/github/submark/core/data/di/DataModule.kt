@@ -1,5 +1,7 @@
 package io.github.submark.core.data.di
 
+import io.github.submark.core.data.settings.SecuritySerializer
+import io.github.submark.core.data.settings.SecuritySettings
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -52,11 +54,16 @@ abstract class DataBindingsModule {
 object DataModule {
     @Provides
     @Singleton
+    fun securityStore(@ApplicationContext context: Context): DataStore<SecuritySettings?> =
+        DataStoreFactory.create(serializer = SecuritySerializer, produceFile = { context.dataStoreFile("security.json") })
+
+    @Provides
+    @Singleton
     fun settingsDataStore(@ApplicationContext context: Context): DataStore<AppSettings> {
         val defaults = AppSettings(money = MoneySettings(defaultCurrencyCode = CurrencyCatalog.localeCurrencyCode()))
         return DataStoreFactory.create(
             serializer = AppSettingsSerializer(defaults),
-            corruptionHandler = ReplaceFileCorruptionHandler { defaults },
+            corruptionHandler = ReplaceFileCorruptionHandler { defaults.copy(security = SecuritySettings(recoveryRequired = true)) },
             scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
             produceFile = { context.dataStoreFile("app_settings.json") },
         )

@@ -1,5 +1,7 @@
 package io.github.submark.feature.integrations.ui.popular
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -501,7 +503,8 @@ private fun PopularDetailSheet(
     // Bundle mode chooser.
     bundleChoice?.let { option ->
         val children = entry.bundledSubscriptions.orEmpty()
-        androidx.compose.material3.AlertDialog(
+        if (!LocalAppLocked.current) androidx.compose.material3.AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { bundleChoice = null },
             title = { Text(entry.name) },
             text = {

@@ -17,7 +17,6 @@ class BudgetStatusTest {
         usedAmount = used,
         dailySpentAmount = dailySpent,
         fetchedAt = now,
-        rawJson = "{}",
     )
 
     @Test

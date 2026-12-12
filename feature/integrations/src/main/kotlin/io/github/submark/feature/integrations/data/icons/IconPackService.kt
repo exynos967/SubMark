@@ -58,7 +58,7 @@ class IconPackService @Inject constructor(
 
     /** Downloads and parses [repo]; updates iconCount/lastFetchedAt on success. */
     suspend fun fetch(repo: IconRepository): Result<IconPack> = withContext(Dispatchers.IO) {
-        if (!repo.url.startsWith("https://") && !repo.url.startsWith("http://")) {
+        if (!io.github.submark.core.data.network.HostRules.allowed(repo.url)) {
             return@withContext Result.failure(IconPackException(IconPackError.InvalidUrl))
         }
         val body = try {

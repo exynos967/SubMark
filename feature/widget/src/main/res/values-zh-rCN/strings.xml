@@ -29,4 +29,5 @@
     <string name="widget_no_budget">未设置预算</string>
     <string name="widget_loading">加载中…</string>
     <string name="widget_error">无法加载小组件数据</string>
+    <string name="widget_unlock">打开 SubMark 解锁查看</string>
 </resources>

@@ -70,7 +70,6 @@ class PackyClient @Inject constructor(private val http: PanelHttp) {
             currencyCode = "USD",
             expiryAt = expiry,
             fetchedAt = now,
-            rawJson = raw,
         )
     }
 

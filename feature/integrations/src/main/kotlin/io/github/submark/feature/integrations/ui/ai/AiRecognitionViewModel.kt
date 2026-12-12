@@ -39,12 +39,13 @@ data class AiRecognitionUiState(
 
 @HiltViewModel
 class AiRecognitionViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val service: AiRecognitionService,
     private val json: Json,
 ) : ViewModel() {
 
-    private val initialPath = savedStateHandle.toRoute<AiRecognitionRoute>().imagePath
+    private val initialPath = savedStateHandle.get<String>("preview") ?: savedStateHandle.toRoute<AiRecognitionRoute>().token
+        ?.let(service::consumeShare)?.also { savedStateHandle["preview"] = it }
 
     private val _state = MutableStateFlow(AiRecognitionUiState())
     val state = _state.asStateFlow()
@@ -58,7 +59,6 @@ class AiRecognitionViewModel @Inject constructor(
     init {
         if (!initialPath.isNullOrBlank()) {
             _state.update { it.copy(imagePath = initialPath) }
-            analyze(initialPath)
         }
     }
 
@@ -70,8 +70,8 @@ class AiRecognitionViewModel @Inject constructor(
                 messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_error_ai_image)))
                 return@launch
             }
-            _state.update { it.copy(imagePath = path) }
-            analyze(path)
+            savedStateHandle["preview"] = path
+            _state.value = AiRecognitionUiState(imagePath = path)
         }
     }
 

@@ -1,5 +1,10 @@
 package io.github.submark.ui
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
+import io.github.submark.core.ui.component.LocalHapticsEnabled
+import androidx.compose.ui.window.SecureFlagPolicy
+import io.github.submark.startup.StartupState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,15 +39,16 @@ import io.github.submark.feature.settings.AppLockScreen
 import io.github.submark.feature.settings.theme.toThemeConfig
 
 /** Pending navigation requested by an incoming intent (notification, widget, deep link). */
-sealed interface LaunchRequest {
+sealed interface LaunchRequest : java.io.Serializable {
     data class OpenSubscription(val id: String) : LaunchRequest
-    data class OpenAiRecognition(val imagePath: String) : LaunchRequest
-    data class DeepLink(val intent: android.content.Intent) : LaunchRequest
+    data class OpenAiRecognition(val token: String) : LaunchRequest
+    data class DeepLink(val uri: String) : LaunchRequest
 }
 
 @Composable
 fun SubMarkApp(
     state: MainUiState,
+    onRetry: () -> Unit,
     launchRequest: LaunchRequest?,
     onLaunchRequestHandled: () -> Unit,
     onUnlocked: () -> Unit,
@@ -54,9 +60,20 @@ fun SubMarkApp(
         return
     }
     SubMarkTheme(config = settings.toThemeConfig()) {
-        CompositionLocalProvider(LocalMoneyDisplayOptions provides MoneyDisplayOptions(hideDecimals = settings.money.hideDecimalPlaces)) {
+        CompositionLocalProvider(
+            LocalAppLocked provides state.locked,
+            LocalHapticsEnabled provides settings.display.haptics,
+            LocalSecurePolicy provides if (settings.security.hasPasscode) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            LocalMoneyDisplayOptions provides MoneyDisplayOptions(hideDecimals = settings.money.hideDecimalPlaces),
+        ) {
             when {
-                !state.ready -> LoadingState()
+                settings.security.recoveryRequired -> Text(stringResource(R.string.security_recovery))
+                state.startup == StartupState.FAILED -> Column {
+                    Text(stringResource(R.string.startup_failed))
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.startup_retry)) }
+                }
+                state.startup != StartupState.READY -> LoadingState()
+                state.locked && !settings.onboardingCompleted -> AppLockScreen(onUnlocked = onUnlocked)
                 !settings.onboardingCompleted -> OnboardingScreenRoute(onFinished = {})
                 else -> {
                     var unlockedOnce by rememberSaveable { mutableStateOf(!state.locked) }
@@ -95,8 +112,8 @@ private fun LaunchRequestHandler(navController: NavHostController, request: Laun
     LaunchedEffect(request) {
         when (request) {
             is LaunchRequest.OpenSubscription -> navController.navigate(SubscriptionDetailRoute(request.id))
-            is LaunchRequest.OpenAiRecognition -> navController.navigate(AiRecognitionRoute(request.imagePath))
-            is LaunchRequest.DeepLink -> navController.handleDeepLink(request.intent)
+            is LaunchRequest.OpenAiRecognition -> navController.navigate(AiRecognitionRoute(request.token))
+            is LaunchRequest.DeepLink -> navController.navigate(AiRecognitionRoute())
             null -> return@LaunchedEffect
         }
         onHandled()
@@ -106,6 +123,7 @@ private fun LaunchRequestHandler(navController: NavHostController, request: Laun
 @Composable
 private fun StartupAlertDialog(alerts: StartupAlerts, navController: NavHostController, onDismiss: () -> Unit) {
     AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.startup_alert_title)) },
         text = {

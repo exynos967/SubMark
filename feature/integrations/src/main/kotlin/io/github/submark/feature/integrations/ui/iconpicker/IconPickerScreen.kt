@@ -1,5 +1,7 @@
 package io.github.submark.feature.integrations.ui.iconpicker
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -135,7 +137,8 @@ fun IconPickerScreen(
         RepoAddSheet(onAdd = vm::addRepo, onDismiss = { vm.setRepoAdd(false) })
     }
     state.picked?.let { choice ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = vm::dismissPicked,
             title = { Text(stringResource(R.string.integrations_icon_preview)) },
             text = {

@@ -81,6 +81,7 @@ fun TagFolderScreen(state: TagFolderUiState, onBack: () -> Unit, onOpen: (String
                     SubscriptionItemCard(
                         item = item,
                         list = state.listSettings,
+                        extras = state.extras,
                         today = state.today,
                         symbols = state.symbols,
                         dimmed = item.subscription.status == io.github.submark.core.model.SubscriptionStatus.PAUSED,

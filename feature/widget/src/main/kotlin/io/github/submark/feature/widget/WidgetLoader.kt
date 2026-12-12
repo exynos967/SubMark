@@ -34,8 +34,11 @@ class WidgetLoader(private val context: Context) {
         EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
     }
 
+    suspend fun isProtected() = entry.settingsRepository().settings.first().security.hasPasscode
+
     suspend fun upcoming(limit: Int): UpcomingWidgetState {
         val allSettings = entry.settingsRepository().settings.first()
+        check(!allSettings.security.hasPasscode)
         val showChildren = allSettings.subscriptions.showChildSubscriptions
         val subs = entry.subscriptionRepository().getAll().filter { it.parentId == null || showChildren }
         val converter = entry.currencyRepository().converter()
@@ -47,6 +50,7 @@ class WidgetLoader(private val context: Context) {
 
     suspend fun spendingSummary(): SpendingSummaryState {
         val allSettings = entry.settingsRepository().settings.first()
+        check(!allSettings.security.hasPasscode)
         val showChildren = allSettings.subscriptions.showChildSubscriptions
         val subs = entry.subscriptionRepository().getAll().filter { it.parentId == null || showChildren }
         val converter = entry.currencyRepository().converter()

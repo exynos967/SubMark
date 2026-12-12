@@ -204,7 +204,7 @@ class BudgetEditViewModel @Inject constructor(
     }
 
     private fun isValidHttpUrl(url: String): Boolean =
-        url.startsWith("https://") || url.startsWith("http://")
+        io.github.submark.core.data.network.HostRules.allowed(url)
 
     companion object {
         val THRESHOLDS = listOf(50, 75, 90, 95)

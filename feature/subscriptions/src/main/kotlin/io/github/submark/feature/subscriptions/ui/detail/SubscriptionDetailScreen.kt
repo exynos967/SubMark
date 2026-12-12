@@ -220,7 +220,7 @@ fun SubscriptionDetailScreen(
                 }
                 item(key = "metrics") { MetricsSection(state, content) }
                 item(key = "bundle") { BundleSection(state, content, onNavigate) }
-                if (sub.kind != SubscriptionKind.WISHLIST) item(key = "shared") { SharedSection(state, content, onNavigate) }
+                if (sub.kind != SubscriptionKind.WISHLIST && state.settings.addForm.showSharing(sub.isShared)) item(key = "shared") { SharedSection(state, content, onNavigate) }
                 content.wallet?.let { wallet -> item(key = "wallet") { WalletSection(state, wallet, onNavigate) } }
                 if (sub.kind != SubscriptionKind.WISHLIST) item(key = "payments") { PaymentHistorySection(state, content, onNavigate) }
                 item(key = "details") {

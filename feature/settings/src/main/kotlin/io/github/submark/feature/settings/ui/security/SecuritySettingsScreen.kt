@@ -79,7 +79,7 @@ internal fun SecuritySettingsScreenRoute(onBack: () -> Unit, viewModel: Security
             }
         },
     )
-    state.flow?.let { flow ->
+    if (!io.github.submark.core.ui.component.LocalAppLocked.current) state.flow?.let { flow ->
         PasscodeFlowDialog(
             state = flow,
             onDigit = viewModel::onDigit,
@@ -156,7 +156,7 @@ private fun PasscodeFlowDialog(
 ) {
     Dialog(
         onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+        properties = DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn, dismissOnBackPress = !state.persisting, usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(
@@ -193,7 +193,7 @@ private fun PasscodeFlowDialog(
                 Spacer(Modifier.height(36.dp))
                 PasscodeKeypad(onDigit = onDigit, onBackspace = onBackspace, enabled = !state.busy)
                 Spacer(Modifier.height(16.dp))
-                TextButton(onClick = onCancel) { Text(stringResource(UiR.string.ui_action_cancel)) }
+                TextButton(onClick = onCancel, enabled = !state.persisting) { Text(stringResource(UiR.string.ui_action_cancel)) }
             }
         }
     }

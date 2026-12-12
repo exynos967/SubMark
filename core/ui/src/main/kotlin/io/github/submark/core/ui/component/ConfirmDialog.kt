@@ -29,7 +29,8 @@ fun ConfirmDialog(
     icon: ImageVector? = null,
 ) {
     val accent = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         icon = icon?.let { { Icon(it, contentDescription = null, tint = accent) } },
         title = { Text(title) },

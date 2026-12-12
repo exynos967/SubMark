@@ -1,5 +1,7 @@
 package io.github.submark.feature.calendar.ui.calendar
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -249,7 +251,8 @@ private fun CalendarScreen(
             initialSelectedDateMillis = (scenario?.selectedDate ?: LocalDate.now())
                 .toEpochDay().let { it * 86_400_000L },
         )
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { showJumpDialog = false },
             title = { Text(stringResource(R.string.calendar_jump_to_date)) },
             text = {

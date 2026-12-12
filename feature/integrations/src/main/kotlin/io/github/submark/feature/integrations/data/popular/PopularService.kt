@@ -66,7 +66,7 @@ class PopularService @Inject constructor(
 
     /** Fetches [url] and parses it; used both by "validate URL" and by refresh. */
     suspend fun fetchAndParse(url: String): CatalogResult<PopularCatalog> = withContext(Dispatchers.IO) {
-        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+        if (!io.github.submark.core.data.network.HostRules.allowed(url)) {
             return@withContext Result.failure(CatalogFetchException(CatalogError.InvalidUrl))
         }
         val body = try {

@@ -5,7 +5,7 @@
   "sections": [
     {
       "title": "许可",
-      "content": "SubMark 是以 MIT 许可证发布的开源软件。你可以在该许可证（随源代码提供）的条件下使用、复制、修改和分发本软件。"
+      "content": "SubMark 是以 GNU Affero General Public License v3.0（AGPL-3.0）发布的开源软件。你可以在该许可证（随源代码提供）的条件下使用、复制、修改和分发本软件。"
     },
     {
       "title": "免责声明",

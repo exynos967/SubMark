@@ -29,6 +29,7 @@ data class ServiceEditUiState(
     val username: String = "",
     val password: String = "",
     val apiKey: String = "",
+    val useApiKey: Boolean = false,
     val hasStoredPassword: Boolean = false,
     val hasStoredApiKey: Boolean = false,
     val enabled: Boolean = true,
@@ -51,7 +52,8 @@ data class ServiceEditUiState(
         name = name,
         type = type,
         url = url,
-        username = username.ifBlank { null },
+        useApiKey = useApiKey,
+        username = if (useApiKey) null else username.ifBlank { null },
         password = password.ifBlank { null },
         apiKey = apiKey.ifBlank { null },
         enabled = enabled,
@@ -104,6 +106,7 @@ class ServiceEditViewModel @Inject constructor(
                     password = "",
                     apiKey = "",
                     hasStoredPassword = !repository.servicePassword(id).isNullOrBlank(),
+                    useApiKey = !repository.serviceApiKey(id).isNullOrBlank(),
                     hasStoredApiKey = !repository.serviceApiKey(id).isNullOrBlank(),
                     enabled = connection.enabled,
                     autoRefresh = connection.autoRefresh,
@@ -196,11 +199,11 @@ class ServiceEditViewModel @Inject constructor(
             ServiceType.CLASH -> s.url.trim()
             ServiceType.EMBY -> EmbyClient.normalizeBase(s.url)
         } ?: return ServiceFieldError.URL_INVALID
-        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) return ServiceFieldError.URL_INVALID
+        if (!io.github.submark.core.data.network.HostRules.allowed(normalized)) return ServiceFieldError.URL_INVALID
         if (s.type == ServiceType.EMBY) {
             val hasKey = s.apiKey.isNotBlank() || s.hasStoredApiKey
             val hasLogin = (s.username.isNotBlank()) && (s.password.isNotBlank() || s.hasStoredPassword)
-            if (!hasKey && !hasLogin) return ServiceFieldError.AUTH_REQUIRED
+            if ((s.useApiKey && !hasKey) || (!s.useApiKey && !hasLogin)) return ServiceFieldError.AUTH_REQUIRED
         }
         val interval = s.intervalMinutes.toIntOrNull()
         if (!forTest && s.autoRefresh && (interval == null || interval < PanelRepository.MIN_REFRESH_INTERVAL_MINUTES)) {

@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.manage.field
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -277,7 +279,7 @@ private fun FieldEditorDialog(
     onDelete: (CustomFieldDefinition) -> Unit,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (!LocalAppLocked.current) Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = LocalSecurePolicy.current, usePlatformDefaultWidth = false)) {
         Scaffold(
             topBar = {
                 TopAppBar(

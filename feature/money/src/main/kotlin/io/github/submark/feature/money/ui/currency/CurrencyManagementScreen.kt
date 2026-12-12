@@ -1,5 +1,7 @@
 package io.github.submark.feature.money.ui.currency
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -421,7 +423,8 @@ private fun RateCalculatorDialog(defaultCode: String, code: String, onUse: (java
     var a by rememberSaveable { mutableStateOf("") }
     var b by rememberSaveable { mutableStateOf("") }
     val rate = CurrencyRates.fromAmounts(MoneyInput.parse(a), MoneyInput.parse(b))
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.money_currency_calculator)) },
         text = {

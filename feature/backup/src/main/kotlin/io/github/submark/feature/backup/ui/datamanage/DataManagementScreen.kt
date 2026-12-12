@@ -1,5 +1,7 @@
 package io.github.submark.feature.backup.ui.datamanage
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,11 +51,12 @@ fun DataManagementRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val locked = io.github.submark.core.ui.component.LocalAppLocked.current
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        uri?.let(viewModel::exportTo)
+        if (!locked) uri?.let(viewModel::exportTo)
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(viewModel::importFrom)
+        if (!locked) uri?.let(viewModel::importFrom)
     }
 
     val hostState = remember { androidx.compose.material3.SnackbarHostState() }
@@ -197,6 +200,7 @@ internal fun DataManagementContent(
         )
     }
 
+    if (io.github.submark.core.ui.component.LocalAppLocked.current) return
     if (state.pendingImportModePick) {
         RestoreModeDialog(
             onSelect = { mode ->
@@ -246,7 +250,8 @@ internal fun DataManagementContent(
 
 @Composable
 private fun RestoreModeDialog(onSelect: (RestoreMode) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_mode_title)) },
         text = {
@@ -294,7 +299,8 @@ private fun ImportResultDialog(result: ImportResult, onDismiss: () -> Unit) {
             else -> null
         }
     }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_import_result_title)) },
         text = {

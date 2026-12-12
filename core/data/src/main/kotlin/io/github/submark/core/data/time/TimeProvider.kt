@@ -8,6 +8,7 @@ import javax.inject.Singleton
 
 /** Single source of "now" so billing logic is testable. Never call `LocalDate.now()` directly. */
 interface TimeProvider {
+    fun elapsedRealtimeMs(): Long = android.os.SystemClock.elapsedRealtime()
     fun today(): LocalDate
     fun now(): Instant
     fun zone(): ZoneId

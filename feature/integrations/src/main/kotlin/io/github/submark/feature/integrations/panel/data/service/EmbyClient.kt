@@ -127,7 +127,7 @@ class EmbyClient @Inject constructor(private val http: PanelHttp) {
         /** Returns null when the URL is blank or not http(s). */
         fun normalizeBase(url: String): String? {
             val b = url.trim().trimEnd('/')
-            if (b.isEmpty() || (!b.startsWith("https://") && !b.startsWith("http://"))) return null
+            if (!io.github.submark.core.data.network.HostRules.allowed(b)) return null
             return b
         }
     }

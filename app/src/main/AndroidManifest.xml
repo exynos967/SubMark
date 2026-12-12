@@ -31,7 +31,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="submark" />
+                <data android:scheme="submark" android:host="ai-recognize" />
             </intent-filter>
         </activity>
 

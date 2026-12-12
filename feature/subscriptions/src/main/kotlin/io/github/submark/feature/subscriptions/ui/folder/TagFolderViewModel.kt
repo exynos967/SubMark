@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.folder
 
+import io.github.submark.feature.subscriptions.ui.common.PriceExtras
+import io.github.submark.feature.subscriptions.ui.common.purchases
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,6 +37,7 @@ data class TagFolderUiState(
     val items: List<SubscriptionItem> = emptyList(),
     val summary: ListSummary? = null,
     val today: LocalDate = LocalDate.MIN,
+    val extras: PriceExtras? = null,
     val listSettings: ListSettings = ListSettings(),
     val symbols: Map<String, String> = emptyMap(),
 )
@@ -66,7 +69,7 @@ class TagFolderViewModel @Inject constructor(
         subscriptionRepository.observeItems(),
         tagRepository.observeFolders(),
         tagRepository.observeTags(),
-        settingsRepository.settings,
+        combine(settingsRepository.settings, paymentService.purchases(settingsRepository)) { settings, rows -> settings to rows },
         time.today().let { today ->
             combine(
                 currencyRepository.observeConverter(),
@@ -74,7 +77,7 @@ class TagFolderViewModel @Inject constructor(
                 paymentService.observeBetween(today.withDayOfYear(1), today.withDayOfYear(today.lengthOfYear())),
             ) { c, list, payments -> Triple(c, list, payments) }
         },
-    ) { items, folders, tags, settings, (converter, currencies, payments) ->
+    ) { items, folders, tags, (settings, purchases), (converter, currencies, payments) ->
         val folder = folders.firstOrNull { it.folder.id == folderId }
         if (folder == null) {
             TagFolderUiState(loading = false, notFound = true)
@@ -87,6 +90,7 @@ class TagFolderViewModel @Inject constructor(
                 items = members,
                 summary = SubscriptionListLogic.summary(members, payments, time.today(), converter, settings.money.defaultCurrencyCode),
                 today = time.today(),
+                extras = PriceExtras(settings, converter, purchases),
                 listSettings = settings.list,
                 symbols = currencies.associate { it.code to it.symbol },
             )

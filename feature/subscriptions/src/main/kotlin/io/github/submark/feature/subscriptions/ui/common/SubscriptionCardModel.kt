@@ -71,6 +71,7 @@ fun shortDate(date: LocalDate, today: LocalDate): String {
 fun SubscriptionItemCard(
     item: SubscriptionItem,
     list: ListSettings,
+    extras: PriceExtras? = null,
     today: LocalDate,
     symbols: Map<String, String>,
     modifier: Modifier = Modifier,
@@ -110,6 +111,14 @@ fun SubscriptionItemCard(
         modifier = modifier,
         cycleText = cycleText,
         totalPriceText = totalPriceText,
+        extraPrices = buildList {
+            extras?.converted(item.ownPrice, sub.currencyCode)?.let {
+                add("≈ " + formatMoney(it, extras.currency, symbols[extras.currency]))
+            }
+            extras?.iap(item.id)?.forEach { (code, amount) ->
+                add(stringResource(R.string.subscriptions_iap_total, formatMoney(amount, code, symbols[code])))
+            }
+        },
         dateText = dateText,
         secondaryText = item.category?.displayName()?.asString()?.ifBlank { null },
         iconType = sub.iconType,

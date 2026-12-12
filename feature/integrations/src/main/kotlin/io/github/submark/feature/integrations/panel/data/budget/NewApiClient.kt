@@ -75,7 +75,6 @@ class NewApiClient @Inject constructor(private val http: PanelHttp) {
             userStatus = data.longOrNull("status")?.let(::statusName),
             accountId = data.longOrNull("id")?.toString() ?: data.str("username"),
             fetchedAt = now,
-            rawJson = raw,
         )
     }
 

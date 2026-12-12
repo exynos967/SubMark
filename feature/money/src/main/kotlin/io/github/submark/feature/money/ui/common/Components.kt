@@ -1,5 +1,7 @@
 package io.github.submark.feature.money.ui.common
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -289,7 +291,8 @@ fun IconGridPickerDialog(selected: String?, onSelect: (String) -> Unit, onDismis
         if (query.isBlank()) IconCatalog.group(IconGroup.FINANCE) + IconCatalog.all.filter { it.group != IconGroup.FINANCE }
         else IconCatalog.search(query)
     }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.money_icon_picker_title)) },
         text = {

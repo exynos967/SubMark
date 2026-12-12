@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.edit
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -119,7 +121,8 @@ fun DurationDialog(onConfirm: (amount: Int, months: Boolean) -> Unit, onDismiss:
     var text by rememberSaveable { mutableStateOf("1") }
     var months by rememberSaveable { mutableStateOf(true) }
     val amount = text.toIntOrNull()?.takeIf { it in 1..MAX_DURATION }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subscriptions_edit_duration_title)) },
         text = {
@@ -234,7 +237,8 @@ fun NewCategoryDialog(onConfirm: (name: String, colorHex: String) -> Unit, onDis
             allowDefault = false,
         )
     }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subscriptions_edit_category_new)) },
         text = {

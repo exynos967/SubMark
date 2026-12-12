@@ -86,22 +86,19 @@ class AiSettingsViewModel @Inject constructor(
         endpointOverride.value = null
         modelOverride.value = null
         viewModelScope.launch {
-            settings.update {
-                it.copy(
-                    integrations = it.integrations.copy(
-                        aiProvider = provider,
-                        aiEndpoint = null,
-                        aiModel = null,
-                    ),
-                )
-            }
+            keySet.value = service.changeTarget { it.copy(aiProvider = provider, aiEndpoint = null, aiModel = null) }
         }
     }
 
     fun setEndpoint(endpoint: String) {
         endpointOverride.value = endpoint
         viewModelScope.launch {
-            settings.update { it.copy(integrations = it.integrations.copy(aiEndpoint = endpoint.trim().takeIf { e -> e.isNotEmpty() })) }
+            val url = endpoint.trim().ifEmpty { null }
+            if (url != null && !io.github.submark.core.data.network.HostRules.allowed(url)) {
+                keySet.value = false
+                return@launch
+            }
+            keySet.value = service.changeTarget { it.copy(aiEndpoint = url) }
         }
     }
 
@@ -112,7 +109,15 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    private fun validEndpoint(): Boolean {
+        val url = endpointOverride.value?.trim().orEmpty()
+        if (url.isEmpty() || io.github.submark.core.data.network.HostRules.allowed(url)) return true
+        messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+        return false
+    }
+
     fun setKey(key: String) {
+        if (key.isNotBlank() && !validEndpoint()) return
         viewModelScope.launch {
             val message = try {
                 if (key.isBlank()) service.clearApiKey() else service.setApiKey(key)
@@ -128,7 +133,7 @@ class AiSettingsViewModel @Inject constructor(
     }
 
     fun testConnection() {
-        if (testing.value) return
+        if (testing.value || !validEndpoint()) return
         viewModelScope.launch {
             testing.value = true
             service.testConnection()

@@ -48,8 +48,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.math.BigDecimal
-import java.net.URI
-import java.net.URISyntaxException
+import io.github.submark.core.data.network.HostRules
+import io.github.submark.core.data.network.HostRules.target
 import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -88,9 +88,9 @@ class ExportService @Inject internal constructor(
     private val importMutex = Mutex()
 
     /** Snapshot of every exported table, read in one transaction for consistency. */
-    suspend fun export(): ExportBundle = (tx.run { readBundle() } as DataResult.Success).value
+    suspend fun export(): ExportBundle = (tx.run { readBundle().sanitized() } as DataResult.Success).value
 
-    fun encode(bundle: ExportBundle): String = json.encodeToString(ExportBundle.serializer(), bundle)
+    fun encode(bundle: ExportBundle): String = json.encodeToString(ExportBundle.serializer(), bundle.sanitized())
 
     fun decode(text: String): DataResult<ExportBundle> {
         val bundle = try {
@@ -219,29 +219,19 @@ class ExportService @Inject internal constructor(
         }
         removedBudgets.mapTo(obsolete, SecretKeys::apiBudget)
         for (id in removedServices) {
+            obsolete += SecretKeys.serviceUrl(id)
             obsolete += SecretKeys.servicePassword(id)
             obsolete += SecretKeys.serviceApiKey(id)
         }
-        return bundle.copy(apiBudgetConfigs = configs, serviceConnections = connections)
+        return bundle.copy(apiBudgetConfigs = configs, serviceConnections = connections).sanitized()
     }
 
-    private fun target(url: String?, isBaseUrl: Boolean): String {
-        val raw = url.orEmpty().trim()
-        val uri = try { URI(raw) } catch (_: URISyntaxException) { return raw }
-        val host = uri.host?.lowercase() ?: return raw
-        val scheme = uri.scheme?.lowercase() ?: return raw
-        val defaultPort = if (scheme == "https") 443 else if (scheme == "http") 80 else -1
-        return buildString {
-            append(scheme).append("://")
-            uri.rawUserInfo?.let { append(it).append('@') }
-            append(host)
-            if (uri.port != -1 && uri.port != defaultPort) append(':').append(uri.port)
-            val path = uri.rawPath.orEmpty()
-            append(if (isBaseUrl && uri.rawQuery == null && uri.rawFragment == null) path.trimEnd('/') else path)
-            uri.rawQuery?.let { append('?').append(it) }
-            uri.rawFragment?.let { append('#').append(it) }
-        }
-    }
+    private fun ExportBundle.sanitized() = copy(
+        apiBudgetConfigs = apiBudgetConfigs.map { it.copy(snapshotJson = null) },
+        serviceConnections = serviceConnections.map {
+            it.copy(url = HostRules.redacted(it.url, it.type == ServiceType.CLASH), snapshotJson = null)
+        },
+    )
 
     private suspend fun readBundle() = ExportBundle(
         appVersion = appInfo.versionName,

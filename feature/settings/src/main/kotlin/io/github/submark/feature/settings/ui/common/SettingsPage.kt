@@ -1,5 +1,7 @@
 package io.github.submark.feature.settings.ui.common
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -80,7 +82,8 @@ internal fun <T> ChoiceDialog(
     enabled: (T) -> Boolean = { true },
     description: (@Composable (T) -> String?)? = null,
 ) {
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

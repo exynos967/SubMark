@@ -70,7 +70,8 @@ class PaymentReminderReceiver : BroadcastReceiver() {
             ?: RenewalType.MANUAL
 
         goAsync {
-            if (!settingsRepository.settings.first().notifications.enabled) return@goAsync
+            val settings = settingsRepository.settings.first()
+            if (!settings.notifications.enabled) return@goAsync
             if (subscriptionId.isNotEmpty() && subscriptionRepository.get(subscriptionId)?.status != SubscriptionStatus.ACTIVE) {
                 return@goAsync
             }
@@ -103,7 +104,9 @@ class PaymentReminderReceiver : BroadcastReceiver() {
                     ),
                 )
                 .setAutoCancel(true)
-                .addAction(0, context.getString(R.string.notifications_action_mark_paid), markPaid)
+                .apply {
+                    if (!settings.security.hasPasscode) addAction(0, context.getString(R.string.notifications_action_mark_paid), markPaid)
+                }
                 .build()
             manager.notify(requestCode, notification)
         }
@@ -143,6 +146,10 @@ class PaymentReminderReceiver : BroadcastReceiver() {
         NotificationManagerCompat.from(context).cancel(requestCode)
         if (subscriptionId.isEmpty()) return
         goAsync {
+            if (settingsRepository.settings.first().security.hasPasscode) {
+                context.startActivity(AppLaunchIntents.mainActivityIntent(context, subscriptionId))
+                return@goAsync
+            }
             val result = subscriptionService.markPaid(subscriptionId, newCycle = false, source = PaymentSource.USER_MANUAL)
             val manager = NotificationManagerCompat.from(context)
             if (manager.areNotificationsEnabled()) {

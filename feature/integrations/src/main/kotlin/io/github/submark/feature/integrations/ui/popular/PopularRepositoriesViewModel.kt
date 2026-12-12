@@ -109,6 +109,10 @@ class PopularRepositoriesViewModel @Inject constructor(
         if (form.saving) return
         val name = form.name.trim()
         val url = form.url.trim()
+        if (!io.github.submark.core.data.network.HostRules.allowed(url)) {
+            messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+            return
+        }
         if (name.isEmpty()) {
             viewModelScope.launch { messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_error_blank_name))) }
             return

@@ -213,6 +213,13 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
             }
         }
     }
+    val extras = io.github.submark.feature.subscriptions.ui.common.PriceExtras(state.settings, state.converter, content.payments)
+    extras.converted(sub.price, sub.currencyCode)?.let { amount ->
+        tiles += { m -> MetricTile("≈ " + state.defaultCurrency, state.money(amount, state.defaultCurrency), m) }
+    }
+    extras.iap(sub.id).forEach { (code, amount) ->
+        tiles += { m -> MetricTile(stringResource(R.string.subscriptions_iap_label), state.money(amount, code), m) }
+    }
     MetricGrid(tiles)
 }
 

@@ -1,5 +1,7 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,7 +91,8 @@ fun BudgetEditScreenRoute(
         )
     }
     if (showDuplicateInfo) {
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { showDuplicateInfo = false },
             title = { Text(stringResource(R.string.panel_budget_duplicate_title)) },
             text = { Text(stringResource(R.string.panel_budget_duplicate_message)) },

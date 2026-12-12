@@ -50,6 +50,7 @@ data class DataManagementUiState(
 class DataManagementViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val export: ExportService,
     private val reset: DataResetService,
     private val currencies: CurrencyRepository,
@@ -98,12 +99,14 @@ class DataManagementViewModel @Inject constructor(
 
     /** SAF CreateDocument returned a target; write the bundle (JSON or ZIP when photos exist). */
     fun exportTo(uri: Uri) {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
             val ok = runCatching {
                 withContext(Dispatchers.IO) {
+                    check(session.unlocked)
                     val bundle = export.export()
+                    check(session.unlocked)
                     val stream = context.contentResolver.openOutputStream(uri) ?: error("no stream")
                     stream.use { ExportImport.write(export, bundle, photosDir(), it) }
                 }
@@ -119,10 +122,10 @@ class DataManagementViewModel @Inject constructor(
 
     /** SAF OpenDocument returned a source; read + validate, then ask the UI for the restore mode. */
     fun importFrom(uri: Uri) {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            val stream = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() }
+            val stream = withContext(Dispatchers.IO) { runCatching { if (session.unlocked) context.contentResolver.openInputStream(uri) else null }.getOrNull() }
             if (stream == null) {
                 _ephemeral.value = _ephemeral.value.copy(busy = false)
                 snack(UiText.res(R.string.backup_import_file_failed))
@@ -143,9 +146,15 @@ class DataManagementViewModel @Inject constructor(
 
     /** Mode chosen (MERGE/REPLACE_MATCHING without confirm, or EXACT after the destructive dialog). */
     fun confirmImport(mode: RestoreMode) {
+        if (!session.unlocked) return
         val doc = pendingDocument ?: return
         _ephemeral.value = _ephemeral.value.copy(importing = false, busy = true)
         viewModelScope.launch {
+            if (!session.unlocked) {
+                cancelImport()
+                _ephemeral.value = _ephemeral.value.copy(busy = false)
+                return@launch
+            }
             when (val imported = export.import(doc.bundle, mode, doc.photos)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
@@ -204,10 +213,10 @@ class DataManagementViewModel @Inject constructor(
     // ---------------------------------------------------------------- danger zone
 
     fun clearAllData() {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            val cleared = reset.clearAll().isSuccess && withContext(Dispatchers.IO) {
+            val cleared = session.unlocked && reset.clearAll().isSuccess && withContext(Dispatchers.IO) {
                 clearBackupFiles(context.filesDir)
             }
             _ephemeral.value = _ephemeral.value.copy(busy = false)

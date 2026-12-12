@@ -39,10 +39,20 @@ class SpendingWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val state = runCatching { WidgetLoader(context).spendingSummary() }.getOrNull()
+        val loader = WidgetLoader(context)
+        val protected = runCatching { loader.isProtected() }.getOrDefault(true)
+        val state = if (protected) null else runCatching { loader.spendingSummary() }.getOrNull()
         provideContent {
             GlanceTheme {
-                if (state == null) {
+                if (protected) {
+                    Box(
+                        GlanceModifier.fillMaxSize().background(GlanceTheme.colors.background)
+                            .clickable(actionStartActivity(openAppIntent(context, null))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(context.getString(R.string.widget_unlock), style = TextStyle(color = GlanceTheme.colors.onBackground))
+                    }
+                } else if (state == null) {
                     Box(
                         GlanceModifier.fillMaxSize().background(GlanceTheme.colors.background),
                         contentAlignment = Alignment.Center,

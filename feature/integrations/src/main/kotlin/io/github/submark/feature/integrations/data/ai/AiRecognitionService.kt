@@ -1,5 +1,10 @@
 package io.github.submark.feature.integrations.data.ai
 
+import io.github.submark.core.data.network.HostRules
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import io.github.submark.core.data.settings.IntegrationSettings
+import io.github.submark.feature.integrations.share.SharedImages
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -124,17 +129,31 @@ class AiRecognitionService @Inject constructor(
         val supportsJsonObjectFormat: Boolean get() = provider != AiProvider.QWEN
     }
 
+    private val credentials = Mutex()
+
+    suspend fun changeTarget(transform: (IntegrationSettings) -> IntegrationSettings): Boolean = credentials.withLock {
+        val before = settings.settings.first().integrations
+        val after = transform(before)
+        val changed = identity(before) != identity(after)
+        if (changed) clearApiKey()
+        settings.update { current ->
+            val next = transform(current.integrations)
+            current.copy(integrations = if (changed) next.copy(aiEnabled = false) else next)
+        }
+        apiKey() != null
+    }
+
     suspend fun apiKey(): String? = secrets.get(SecretKeys.AI_API_KEY)?.takeIf { it.isNotBlank() }
 
-    suspend fun setApiKey(key: String) = secrets.put(SecretKeys.AI_API_KEY, key.trim())
+    suspend fun setApiKey(key: String) = credentials.withLock {
+        val config = settings.settings.first().integrations
+        require(config.aiProvider != null && HostRules.allowed(identity(config).second))
+        secrets.put(SecretKeys.AI_API_KEY, key.trim())
+    }
 
     suspend fun clearApiKey() = secrets.remove(SecretKeys.AI_API_KEY)
 
-    fun defaultEndpoint(provider: AiProvider): String = when (provider) {
-        AiProvider.OPENAI -> "https://api.openai.com/v1"
-        AiProvider.QWEN -> "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        AiProvider.CUSTOM -> ""
-    }
+    fun defaultEndpoint(provider: AiProvider): String = defaultUrl(provider)
 
     fun modelPresets(provider: AiProvider): List<String> = when (provider) {
         AiProvider.OPENAI -> listOf("gpt-4o", "gpt-4o-mini", "gpt-4-turbo")
@@ -143,7 +162,7 @@ class AiRecognitionService @Inject constructor(
     }
 
     /** Resolves the effective configuration; null pieces are reported via [AiError.InvalidConfig]. */
-    suspend fun activeConfig(): Result<ActiveConfig> {
+    suspend fun activeConfig(): Result<ActiveConfig> = credentials.withLock {
         val integration = settings.settings.first().integrations
         if (!integration.aiEnabled) return Result.failure(AiException(AiError.Disabled))
         val provider = integration.aiProvider ?: return Result.failure(AiException(AiError.InvalidConfig))
@@ -151,6 +170,7 @@ class AiRecognitionService @Inject constructor(
         val endpoint = (integration.aiEndpoint?.takeIf { it.isNotBlank() } ?: defaultEndpoint(provider))
             .takeIf { it.isNotBlank() }
             ?: return Result.failure(AiException(AiError.InvalidConfig))
+        if (!HostRules.allowed(endpoint)) return Result.failure(AiException(AiError.InvalidConfig))
         val model = integration.aiModel?.takeIf { it.isNotBlank() }
             ?: modelPresets(provider).firstOrNull()
             ?: return Result.failure(AiException(AiError.InvalidConfig))
@@ -173,7 +193,10 @@ class AiRecognitionService @Inject constructor(
     }
 
     /** Reads [imagePath]/uri → base64 JPEG (long side ≤ 1280 px). */
+    fun consumeShare(token: String): String? = SharedImages.consume(context.cacheDir, token)?.absolutePath
+
     suspend fun encodeImage(path: String): String? = withContext(Dispatchers.IO) {
+        if (!SharedImages.allowed(context.cacheDir, java.io.File(path))) return@withContext null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { BitmapFactory.decodeFile(path, bounds) }.getOrNull()
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
@@ -201,7 +224,7 @@ class AiRecognitionService @Inject constructor(
     /** Copies a content uri (photo picker) into the cache and returns the file path. */
     suspend fun importImage(uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val dir = java.io.File(context.cacheDir, "ai").apply { mkdirs() }
+            val dir = SharedImages.directory(context.cacheDir)
             val file = java.io.File(dir, "${io.github.submark.core.model.newId()}.jpg")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 file.outputStream().use { input.copyTo(it) }
@@ -277,6 +300,17 @@ class AiRecognitionService @Inject constructor(
     fun parseResults(text: String): List<RecognitionResult> = parse(text, json)
 
     companion object {
+        internal fun identity(config: IntegrationSettings): Pair<AiProvider?, String> {
+            val provider = config.aiProvider
+            return provider to HostRules.target(config.aiEndpoint ?: provider?.let(::defaultUrl))
+        }
+
+        private fun defaultUrl(provider: AiProvider): String = when (provider) {
+            AiProvider.OPENAI -> "https://api.openai.com/v1"
+            AiProvider.QWEN -> "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            AiProvider.CUSTOM -> ""
+        }
+
         private val defaultJson = Json { ignoreUnknownKeys = true }
 
         /** Pure variant of [parseResults] for tests. */

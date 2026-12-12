@@ -46,6 +46,17 @@ class RestoreSafetyTest {
 
     @After fun close() = h.close()
 
+    @Test fun exportOmitsRawPayloadAndPrivateServiceUrls() = runTest {
+        val privateUrl = "https://alice:private@example.org/feed/private?key=private#private"
+        h.db.serviceConnectionDao().upsert(service.copy(url = privateUrl, type = ServiceType.CLASH))
+        h.db.apiBudgetDao().upsert(budget.copy(snapshotJson = """{"raw":"private"}"""))
+        val exported = h.export.export()
+        assertThat(exported.apiBudgetConfigs.single().snapshotJson).isNull()
+        assertThat(exported.serviceConnections.single().url).isEqualTo("https://example.org/")
+        assertThat(h.export.encode(bundle.copy(serviceConnections = listOf(service.copy(url = privateUrl))))).doesNotContain("alice")
+        assertThat(h.export.encode(exported)).doesNotContain("private")
+    }
+
     private fun malformed(result: DataResult<*>) {
         assertThat((result.errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
     }

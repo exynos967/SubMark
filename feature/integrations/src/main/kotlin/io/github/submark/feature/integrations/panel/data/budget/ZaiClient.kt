@@ -104,7 +104,6 @@ class ZaiClient @Inject constructor(private val http: PanelHttp) {
             planName = planName,
             expiryAt = renewAt,
             fetchedAt = now,
-            rawJson = quotaRaw,
         )
         return Result(snapshot, hasCodingPlan = planName != null || quotas.isNotEmpty())
     }

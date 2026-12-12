@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.archive
 
+import io.github.submark.feature.subscriptions.ui.common.PriceExtras
+import io.github.submark.feature.subscriptions.ui.common.purchases
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -41,6 +43,7 @@ data class ArchiveUiState(
     val items: List<SubscriptionItem> = emptyList(),
     val hasAny: Boolean = false,
     val today: LocalDate = LocalDate.MIN,
+    val extras: PriceExtras? = null,
     val listSettings: ListSettings = ListSettings(),
     val symbols: Map<String, String> = emptyMap(),
     val confirmRestore: SubscriptionItem? = null,
@@ -64,6 +67,7 @@ class ArchiveViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     subscriptionRepository: SubscriptionRepository,
     currencyRepository: CurrencyRepository,
+    paymentService: io.github.submark.core.data.service.PaymentService,
     settingsRepository: SettingsRepository,
     private val subscriptionService: SubscriptionService,
     private val time: TimeProvider,
@@ -77,10 +81,12 @@ class ArchiveViewModel @Inject constructor(
     val uiState: StateFlow<ArchiveUiState> = combine(
         subscriptionRepository.observeItems(),
         settingsRepository.settings,
-        currencyRepository.observeCurrencies(),
+        combine(currencyRepository.observeCurrencies(), currencyRepository.observeConverter(), paymentService.purchases(settingsRepository)) {
+            currencies, converter, rows -> Triple(currencies, converter, rows)
+        },
         query,
         confirm,
-    ) { items, settings, currencies, q, c ->
+    ) { items, settings, (currencies, converter, purchases), q, c ->
         val all = ArchiveLogic.archived(items, lifetime, "")
         ArchiveUiState(
             loading = false,
@@ -89,6 +95,7 @@ class ArchiveViewModel @Inject constructor(
             items = if (q.isBlank()) all else ArchiveLogic.archived(items, lifetime, q),
             hasAny = all.isNotEmpty(),
             today = time.today(),
+            extras = PriceExtras(settings, converter, purchases),
             listSettings = settings.list,
             symbols = currencies.associate { it.code to it.symbol },
             confirmRestore = c,

@@ -72,7 +72,6 @@ class DeepSeekClient @Inject constructor(private val http: PanelHttp) {
             currencyCode = primary.currencyCode,
             isBalanceAvailable = isAvailable,
             fetchedAt = now,
-            rawJson = raw,
         )
     }
 

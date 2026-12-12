@@ -57,7 +57,6 @@ object SnapshotCodec {
             putStr("aid", snapshot.accountId)
             putStr("f", snapshot.fetchedAt.epochSecond.toString())
             putStr("ba", if (snapshot.isBalanceAvailable) "1" else "0")
-            putStr("raw", snapshot.rawJson)
         }
         return JsonObject(obj).toString()
     }
@@ -105,7 +104,6 @@ object SnapshotCodec {
             accountId = o.strKey("aid"),
             fetchedAt = o.numLong("f")?.let(Instant::ofEpochSecond) ?: return null,
             isBalanceAvailable = o.strKey("ba") != "0",
-            rawJson = o.strKey("raw") ?: "",
         )
     }.getOrNull()
 

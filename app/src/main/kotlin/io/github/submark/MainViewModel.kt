@@ -19,7 +19,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
+import io.github.submark.core.data.settings.AuthSession
+import io.github.submark.startup.StartupState
+import androidx.lifecycle.SavedStateHandle
+import io.github.submark.ui.LaunchRequest
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -34,7 +37,7 @@ data class StartupAlerts(
 }
 
 data class MainUiState(
-    val ready: Boolean = false,
+    val startup: StartupState = StartupState.IDLE,
     val settings: AppSettings? = null,
     val locked: Boolean = false,
     val alerts: StartupAlerts? = null,
@@ -42,6 +45,8 @@ data class MainUiState(
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
+    private val savedState: SavedStateHandle,
+    private val session: AuthSession,
     settingsRepository: SettingsRepository,
     private val appStartup: AppStartup,
     private val lockController: AppLockController,
@@ -49,29 +54,40 @@ class MainViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
-    private val locked = MutableStateFlow(true)
+    val request = savedState.getStateFlow<LaunchRequest?>("launch", null)
+    fun enqueue(value: LaunchRequest?) { if (value != null) savedState["launch"] = value }
+    fun handled(value: LaunchRequest?) {
+        if (request.value == value) savedState["launch"] = null
+    }
+    fun retry() = appStartup.start()
     private val alerts = MutableStateFlow<StartupAlerts?>(null)
-    private var backgroundedAt: Instant? = null
+    private var backgroundedAt: Long? = null
     private var lastForegroundDay: LocalDate = timeProvider.today()
 
     val uiState: StateFlow<MainUiState> = combine(
-        appStartup.ready,
+        appStartup.state,
         settingsRepository.settings,
-        lockController.isLockEnabled,
-        locked,
+        session.state,
         alerts,
-    ) { ready, settings, lockEnabled, isLocked, pendingAlerts ->
-        MainUiState(ready = ready, settings = settings, locked = lockEnabled && isLocked, alerts = pendingAlerts)
+    ) { startup, settings, isLocked, pendingAlerts ->
+        MainUiState(startup = startup, settings = settings, locked = settings.security.hasPasscode && isLocked, alerts = pendingAlerts)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MainUiState())
+
+    fun checkGrace() {
+        val since = backgroundedAt ?: return
+        if (uiState.value.settings?.security?.hasPasscode != false &&
+            AppLockController.shouldLock(since, timeProvider.elapsedRealtimeMs())
+        ) session.lock()
+    }
 
     private val processObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
-            backgroundedAt = timeProvider.now()
+            backgroundedAt = timeProvider.elapsedRealtimeMs()
         }
 
         override fun onStart(owner: LifecycleOwner) {
-            val since = backgroundedAt ?: return
-            if (lockController.shouldLock(since, timeProvider.now())) locked.value = true
+            checkGrace()
+            backgroundedAt = null
             val today = timeProvider.today()
             if (today != lastForegroundDay) {
                 lastForegroundDay = today
@@ -81,10 +97,11 @@ class MainViewModel @Inject constructor(
     }
 
     init {
+        session.lock()
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
         viewModelScope.launch {
             lockController.isLockEnabled.collect { enabled ->
-                if (!enabled) locked.value = false
+                if (!enabled) session.unlock()
             }
         }
         viewModelScope.launch {
@@ -93,7 +110,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun onUnlocked() {
-        locked.value = false
+        session.unlock()
     }
 
     fun dismissAlerts() {

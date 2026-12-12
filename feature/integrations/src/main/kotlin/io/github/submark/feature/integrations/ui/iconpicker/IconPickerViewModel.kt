@@ -207,6 +207,10 @@ class IconPickerViewModel @Inject constructor(
 
     fun addRepo(name: String, url: String) {
         if (name.isBlank() || url.isBlank()) return
+        if (!io.github.submark.core.data.network.HostRules.allowed(url)) {
+            messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+            return
+        }
         viewModelScope.launch {
             set { copy(repoLoading = true, repoError = null, showRepoAdd = false) }
             val repo = packs.add(name, url)

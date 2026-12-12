@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.list
 
+import io.github.submark.feature.subscriptions.ui.common.PriceExtras
+import io.github.submark.feature.subscriptions.ui.common.purchases
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -68,7 +70,9 @@ data class SubscriptionListUiState(
     val style: ListStyle = ListStyle.LIST,
     val folders: List<FolderEntry> = emptyList(),
     val items: List<SubscriptionItem> = emptyList(),
+    val iapSummary: Map<String, java.math.BigDecimal> = emptyMap(),
     val summary: ListSummary = ListSummary(0, "USD"),
+    val extras: PriceExtras? = null,
     val listSettings: ListSettings = ListSettings(),
     val archiveMode: Boolean = true,
     /** Segment has items before filtering (distinguishes "empty" from "no matches"). */
@@ -112,20 +116,21 @@ class SubscriptionListViewModel @Inject constructor(
         settingsRepository.settings,
     ) { items, categories, tags, folders, settings -> Sources(items, categories, tags, folders, settings) }
 
-    private data class Money(val converter: CurrencyConverter, val symbols: Map<String, String>, val payments: List<PaymentRecord>)
+    private data class Money(val converter: CurrencyConverter, val symbols: Map<String, String>, val payments: List<PaymentRecord>, val purchases: List<PaymentRecord>)
 
     private val money = time.today().let { today ->
         combine(
             currencyRepository.observeConverter(),
             currencyRepository.observeCurrencies(),
             paymentService.observeBetween(today.withDayOfYear(1), today.withDayOfYear(today.lengthOfYear())),
-        ) { converter, currencies, payments -> Money(converter, currencies.associate { it.code to it.symbol }, payments) }
+            paymentService.purchases(settingsRepository),
+        ) { converter, currencies, payments, purchases -> Money(converter, currencies.associate { it.code to it.symbol }, payments, purchases) }
     }
 
     private val local = combine(filter, styleOverride, dialog) { f, s, d -> Triple(f, s, d) }
 
     val uiState: StateFlow<SubscriptionListUiState> = combine(sources, money, local) { src, m, (f, override, d) ->
-        build(src, m.converter, m.symbols, m.payments, f, override, d)
+        build(src, m.converter, m.symbols, m.payments, PriceExtras(src.settings, m.converter, m.purchases), f, override, d)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionListUiState())
 
     private fun build(
@@ -133,6 +138,7 @@ class SubscriptionListViewModel @Inject constructor(
         converter: CurrencyConverter,
         symbols: Map<String, String>,
         payments: List<PaymentRecord>,
+        extras: PriceExtras,
         f: ListFilter,
         override: ListStyle?,
         d: ListDialog?,
@@ -174,6 +180,8 @@ class SubscriptionListViewModel @Inject constructor(
             style = style,
             folders = partition.folders,
             items = partition.main,
+            extras = extras,
+            iapSummary = extras.summary(filtered.map { it.id }.toSet()),
             summary = summary.copy(count = filtered.size),
             listSettings = src.settings.list,
             archiveMode = prefs.archiveMode,

@@ -1,5 +1,7 @@
 package io.github.submark.feature.share.ui.share
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -265,7 +267,8 @@ fun ShareSubscriptionScreen(
     }
 
     if (showPrivacyDialog) {
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { showPrivacyDialog = false },
             title = { Text(stringResource(R.string.share_privacy_title)) },
             text = { Text(stringResource(R.string.share_privacy_message)) },

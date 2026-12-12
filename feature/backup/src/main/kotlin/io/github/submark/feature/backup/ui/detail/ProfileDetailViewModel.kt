@@ -61,6 +61,7 @@ class ProfileDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     savedState: SavedStateHandle,
     private val dao: BackupDao,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val runner: BackupRunner,
     private val scheduler: BackupScheduler,
     private val secrets: SecretStore,
@@ -224,6 +225,7 @@ class ProfileDetailViewModel @Inject constructor(
     }
 
     private suspend fun runRestore(profile: BackupProfile, manifest: BackupManifest, mode: RestoreMode, password: String?) {
+        if (!session.unlocked) return
         if (extra.value.busy) return
         extra.value = extra.value.copy(busy = true)
         when (val outcome = runner.restore(profile, manifest, mode, password)) {

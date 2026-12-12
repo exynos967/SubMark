@@ -62,8 +62,6 @@ data class BudgetSnapshot(
     val fetchedAt: Instant,
     /** DeepSeek: whether the account can still make API calls. */
     val isBalanceAvailable: Boolean = true,
-    /** Provider payload kept for debugging/future fields. */
-    val rawJson: String,
 ) {
     data class Balance(
         val currencyCode: String,

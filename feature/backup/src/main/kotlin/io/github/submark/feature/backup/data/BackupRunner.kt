@@ -42,6 +42,7 @@ import javax.inject.Singleton
 class BackupRunner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: BackupDao,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val dav: WebDavClient,
     private val export: ExportService,
     private val secrets: SecretStore,
@@ -50,6 +51,15 @@ class BackupRunner @Inject constructor(
     private val json: Json,
 ) {
     private val flight = Mutex()
+
+    private suspend fun passwordFor(profile: BackupProfile): String? {
+        val password = secrets.get(SecretKeys.webDavPassword(profile.id)) ?: return null
+        val current = dao.getProfile(profile.id) ?: return null
+        return password.takeIf {
+            current.serverUrl == profile.serverUrl && current.remotePath == profile.remotePath &&
+                current.username == profile.username
+        }
+    }
 
     /** True while a backup or restore is running; callers show "another operation is running" instead of launching. */
     val isBusy: Boolean get() = flight.isLocked
@@ -109,7 +119,7 @@ class BackupRunner @Inject constructor(
             }
             var job = prepareBackupJob(profile, interrupted, time.now(), dao::upsertJob)
                 ?: return Outcome.Failed(interrupted, BackupFailure.StagedMissing)
-            val password = secrets.get(SecretKeys.webDavPassword(profile.id))
+            val password = passwordFor(profile)
                 ?: return finishWithoutJob(profile, BackupFailure.MissingPassword)
             val (root, rootError) = dav.rootUrl(profile)
             if (root == null) return finishWithoutJob(profile, BackupFailure.Dav(rootError!!))
@@ -270,7 +280,7 @@ class BackupRunner @Inject constructor(
 
     /** Remote manifests, newest first; corrupt entries are skipped. */
     suspend fun listRemote(profile: BackupProfile): DataResult<List<BackupManifest>> {
-        val password = secrets.get(SecretKeys.webDavPassword(profile.id))
+        val password = passwordFor(profile)
             ?: return DataResult.Failure(DataError.Network("missing password"))
         val (root, rootError) = dav.rootUrl(profile)
         if (root == null) return DataResult.Failure(DataError.Network(rootError.toString()))
@@ -296,7 +306,7 @@ class BackupRunner @Inject constructor(
 
     /** Quick verify: remote size vs manifest. Full verify also downloads and checks sha256. */
     suspend fun verifyRemote(profile: BackupProfile, manifest: BackupManifest, full: Boolean): VerifyResult {
-        val password = secrets.get(SecretKeys.webDavPassword(profile.id)) ?: return VerifyResult.Dav(WebDavError.MissingCredentials)
+        val password = passwordFor(profile) ?: return VerifyResult.Dav(WebDavError.MissingCredentials)
         val root = dav.rootUrl(profile).let { (url, err) -> url ?: return VerifyResult.Dav(err!!) }
         val payloadUrl = root.newBuilder().addPathSegment(manifest.payloadFileName).build()
         return try {
@@ -322,7 +332,7 @@ class BackupRunner @Inject constructor(
 
     /** Deletes payload + manifest of one remote backup. */
     suspend fun deleteRemote(profile: BackupProfile, manifest: BackupManifest): WebDavError? {
-        val password = secrets.get(SecretKeys.webDavPassword(profile.id)) ?: return WebDavError.MissingCredentials
+        val password = passwordFor(profile) ?: return WebDavError.MissingCredentials
         val root = dav.rootUrl(profile).let { (url, err) -> url ?: return err }
         return try {
             dav.delete(profile, password, root.newBuilder().addPathSegment(manifest.payloadFileName).build())
@@ -361,7 +371,7 @@ class BackupRunner @Inject constructor(
             if (manifest.exportVersion > io.github.submark.core.model.ExportBundle.CURRENT_VERSION) {
                 return fail(RestoreFailure.UnsupportedExportVersion(manifest.exportVersion)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
             }
-            val password = secrets.get(SecretKeys.webDavPassword(profile.id)) ?: return fail(RestoreFailure.MissingPassword)
+            val password = passwordFor(profile) ?: return fail(RestoreFailure.MissingPassword)
                 .also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
             val (root0, rootError) = dav.rootUrl(profile)
             val root = root0 ?: return fail(RestoreFailure.Dav(rootError!!))
@@ -415,6 +425,10 @@ class BackupRunner @Inject constructor(
                 }
 
                 phase(BackupJobPhase.RESTORING)
+                if (!session.unlocked) {
+                    dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now()))
+                    return fail(RestoreFailure.Io("App locked"))
+                }
                 return when (val imported = export.import(bundle, mode)) {
                     is DataResult.Failure -> fail(RestoreFailure.Import(imported.error)).also { dao.upsertJob(job.copy(phase = BackupJobPhase.FAILED, finishedAt = time.now())) }
                     is DataResult.Success -> {

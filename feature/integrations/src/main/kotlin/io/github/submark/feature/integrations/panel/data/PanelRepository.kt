@@ -1,5 +1,9 @@
 package io.github.submark.feature.integrations.panel.data
 
+import io.github.submark.core.data.network.HostRules
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.map
 import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.ApiBudgetDao
@@ -49,7 +53,24 @@ data class ServiceConnectionForm(
     val autoRefresh: Boolean,
     val refreshIntervalMinutes: Int,
     val colorHex: String?,
+    val useApiKey: Boolean,
 )
+
+internal fun ApiBudgetForm.matches(old: ApiBudgetConfig?) =
+    old != null && old.serviceType == serviceType && HostRules.target(old.baseUrl) == HostRules.target(baseUrl) &&
+        old.userId.orEmpty().trim() == userId.orEmpty().trim()
+
+internal fun ServiceConnectionForm.matches(old: ServiceConnection?) =
+    old != null && old.type == type && old.username.orEmpty().trim() == username.orEmpty().trim() &&
+        HostRules.target(old.url, type != ServiceType.CLASH) == HostRules.target(url, type != ServiceType.CLASH)
+
+internal fun ServiceConnectionForm.obsoleteSecrets(id: String, sameTarget: Boolean) = buildSet {
+    if (!sameTarget || type != ServiceType.EMBY || useApiKey) add(SecretKeys.servicePassword(id))
+    if (!sameTarget || type != ServiceType.EMBY || !useApiKey) add(SecretKeys.serviceApiKey(id))
+    if (!sameTarget) add(SecretKeys.serviceUrl(id))
+}
+
+internal fun ServiceConnection.redacted() = copy(url = HostRules.redacted(url, type == ServiceType.CLASH))
 
 /**
  * Panel data access: budget configs + service connections, their secrets, and live refresh
@@ -68,18 +89,38 @@ class PanelRepository @Inject constructor(
     private val clash: ClashClient,
     private val emby: EmbyClient,
 ) {
+    private val credentials = Mutex()
+
     fun observeBudgets(): Flow<List<ApiBudgetConfig>> = apiBudgetDao.observeAll()
-    fun observeServices(): Flow<List<ServiceConnection>> = serviceDao.observeAll()
+    fun observeServices(): Flow<List<ServiceConnection>> = serviceDao.observeAll().map { rows ->
+        rows.map { row ->
+            if (row.redacted().url != row.url) getService(row.id)
+            row.redacted()
+        }
+    }
 
     suspend fun getBudget(id: String): ApiBudgetConfig? = apiBudgetDao.get(id)
-    suspend fun getService(id: String): ServiceConnection? = serviceDao.get(id)
+    suspend fun getService(id: String): ServiceConnection? = credentials.withLock { loadService(id) }
+
+    private suspend fun loadService(id: String): ServiceConnection? {
+        val row = serviceDao.get(id) ?: return null
+        val safe = row.redacted()
+        if (safe.url != row.url) {
+            secretStore.put(SecretKeys.serviceUrl(id), row.url)
+            serviceDao.update(safe)
+            return row
+        }
+        val url = secretStore.get(SecretKeys.serviceUrl(id)) ?: return row
+        return row.copy(url = url).takeIf { it.redacted().url == row.url } ?: row
+    }
 
     suspend fun budgetSecret(id: String): String? = secretStore.get(SecretKeys.apiBudget(id))
     suspend fun servicePassword(id: String): String? = secretStore.get(SecretKeys.servicePassword(id))
     suspend fun serviceApiKey(id: String): String? = secretStore.get(SecretKeys.serviceApiKey(id))
 
     /** Creates or updates a budget config; stores the secret when non-blank (blank keeps the old one). */
-    suspend fun saveBudget(form: ApiBudgetForm): ApiBudgetConfig {
+    suspend fun saveBudget(form: ApiBudgetForm): ApiBudgetConfig = credentials.withLock {
+        require(form.baseUrl.isNullOrBlank() || HostRules.allowed(form.baseUrl))
         val existing = form.id?.let { apiBudgetDao.get(it) }
         val now = time.now()
         // One config per service type (also enforced by the unique index).
@@ -100,9 +141,10 @@ class PanelRepository @Inject constructor(
             enabled = form.enabled,
             lastUpdatedAt = existing?.lastUpdatedAt,
             lastError = existing?.lastError,
-            snapshotJson = existing?.snapshotJson,
+            snapshotJson = existing?.takeIf(form::matches)?.snapshotJson,
             createdAt = existing?.createdAt ?: now,
         )
+        if (!form.matches(existing)) secretStore.remove(SecretKeys.apiBudget(config.id))
         if (existing == null) apiBudgetDao.upsert(config) else check(apiBudgetDao.update(config) == 1)
         if (form.apiKey.isNotBlank()) secretStore.put(SecretKeys.apiBudget(config.id), form.apiKey.trim())
         return config
@@ -113,9 +155,10 @@ class PanelRepository @Inject constructor(
         secretStore.remove(SecretKeys.apiBudget(id))
     }
 
-    /** Creates or updates a service connection; blank secrets keep the stored ones. */
-    suspend fun saveService(form: ServiceConnectionForm): ServiceConnection {
-        val existing = form.id?.let { serviceDao.get(it) }
+    /** Only the selected method can reuse a secret for the same target. */
+    suspend fun saveService(form: ServiceConnectionForm): ServiceConnection = credentials.withLock {
+        require(HostRules.allowed(form.url))
+        val existing = form.id?.let { loadService(it) }
         val now = time.now()
         val connection = ServiceConnection(
             id = existing?.id ?: newId(),
@@ -129,41 +172,48 @@ class PanelRepository @Inject constructor(
             colorHex = form.colorHex,
             lastRefreshAt = existing?.lastRefreshAt,
             lastError = existing?.lastError,
-            snapshotJson = if (existing != null && existing.type == form.type && existing.url == form.url.trim()) {
-                existing.snapshotJson
-            } else {
-                null // type or endpoint changed: old snapshot no longer describes this connection
-            },
+            snapshotJson = existing?.takeIf(form::matches)?.snapshotJson,
             sortOrder = existing?.sortOrder ?: 0,
             createdAt = existing?.createdAt ?: now,
         )
-        if (existing == null) serviceDao.upsert(connection) else check(serviceDao.update(connection) == 1)
-        if (!form.password.isNullOrBlank()) secretStore.put(SecretKeys.servicePassword(connection.id), form.password.trim())
-        if (!form.apiKey.isNullOrBlank()) secretStore.put(SecretKeys.serviceApiKey(connection.id), form.apiKey.trim())
-        // Password/auth cleared explicitly are removed when the other auth mode is used.
-        if (form.password != null && form.password.isBlank()) Unit // keep-as-is semantics: blank = unchanged
+        val id = connection.id
+        val password = SecretKeys.servicePassword(id)
+        val apiKey = SecretKeys.serviceApiKey(id)
+        val same = form.matches(existing)
+        val emby = form.type == ServiceType.EMBY
+        val remove = form.obsoleteSecrets(id, same)
+        if (remove.isNotEmpty()) secretStore.removeAll(remove)
+        val safe = connection.redacted()
+        if (existing == null) serviceDao.upsert(safe) else check(serviceDao.update(safe) == 1)
+        secretStore.put(SecretKeys.serviceUrl(id), connection.url)
+        if (emby && form.useApiKey && !form.apiKey.isNullOrBlank()) secretStore.put(apiKey, form.apiKey.trim())
+        if (emby && !form.useApiKey && !form.password.isNullOrBlank()) secretStore.put(password, form.password)
         return connection
     }
 
     suspend fun deleteService(id: String) {
         serviceDao.get(id)?.let { serviceDao.delete(it) }
+        secretStore.remove(SecretKeys.serviceUrl(id))
         secretStore.remove(SecretKeys.servicePassword(id))
         secretStore.remove(SecretKeys.serviceApiKey(id))
     }
 
     suspend fun setBudgetEnabled(id: String, enabled: Boolean) {
         val config = apiBudgetDao.get(id) ?: return
-        apiBudgetDao.update(config.copy(enabled = enabled))
+        updateBudget(config, config.copy(enabled = enabled))
     }
 
     suspend fun setServiceEnabled(id: String, enabled: Boolean) {
-        val connection = serviceDao.get(id) ?: return
-        serviceDao.update(connection.copy(enabled = enabled))
+        val connection = getService(id) ?: return
+        updateService(connection, connection.copy(enabled = enabled))
     }
 
     /** Fetches the provider payload for [config] and persists the snapshot (or the error). */
     suspend fun refreshBudget(config: ApiBudgetConfig): Result<BudgetSnapshot> {
-        val key = secretStore.get(SecretKeys.apiBudget(config.id))
+        val key = credentials.withLock {
+            if (apiBudgetDao.get(config.id) != config) return Result.failure(PanelFetchException(PanelErrorReason.MISSING_CONFIG))
+            budgetSecret(config.id)
+        }
         if (key.isNullOrBlank()) {
             val err = PanelFetchException(PanelErrorReason.MISSING_CONFIG)
             recordBudgetError(config, err)
@@ -171,7 +221,7 @@ class PanelRepository @Inject constructor(
         }
         return try {
             val snapshot = fetchBudgetSnapshot(config, key)
-            apiBudgetDao.update(config.copy(
+            updateBudget(config, config.copy(
                 snapshotJson = SnapshotCodec.encodeBudget(snapshot),
                 lastUpdatedAt = snapshot.fetchedAt,
                 lastError = null,
@@ -191,7 +241,9 @@ class PanelRepository @Inject constructor(
 
     /** Fetch without persisting — used by the edit screen's "Test connection". */
     suspend fun testBudget(form: ApiBudgetForm): BudgetSnapshot {
-        val key = form.apiKey.ifBlank { form.id?.let { secretStore.get(SecretKeys.apiBudget(it)) } }
+        val key = form.apiKey.ifBlank {
+            credentials.withLock { form.id?.takeIf { form.matches(apiBudgetDao.get(it)) }?.let { budgetSecret(it) } }
+        }
         if (key.isNullOrBlank()) throw PanelFetchException(PanelErrorReason.MISSING_CONFIG)
         val probe = ApiBudgetConfig(
             id = form.id ?: "probe",
@@ -227,10 +279,14 @@ class PanelRepository @Inject constructor(
     }
 
     /** Fetches the service connection payload and persists it (or the error). */
-    suspend fun refreshService(connection: ServiceConnection): Result<ServiceSnapshot> {
+    suspend fun refreshService(row: ServiceConnection): Result<ServiceSnapshot> {
+        val (connection, password, key) = credentials.withLock {
+            val current = loadService(row.id) ?: return Result.failure(PanelFetchException(PanelErrorReason.MISSING_CONFIG))
+            Triple(current, servicePassword(row.id), serviceApiKey(row.id))
+        }
         return try {
-            val snapshot = fetchServiceSnapshot(connection)
-            serviceDao.update(connection.copy(
+            val snapshot = fetchServiceSnapshot(connection, password, key)
+            updateService(connection, connection.copy(
                 snapshotJson = when (snapshot) {
                     is ClashSnapshot -> SnapshotCodec.encodeClash(snapshot)
                     is EmbySnapshot -> SnapshotCodec.encodeEmby(snapshot)
@@ -257,15 +313,11 @@ class PanelRepository @Inject constructor(
     /** Fetch without persisting — used for the manual cooldown-aware Ping test and edit "Test". */
     suspend fun testService(form: ServiceConnectionForm): ServiceSnapshot {
         val id = form.id ?: "probe"
-        val password = when {
-            !form.password.isNullOrBlank() -> form.password.trim()
-            form.id != null -> servicePassword(form.id)
-            else -> null
-        }
-        val apiKey = when {
-            !form.apiKey.isNullOrBlank() -> form.apiKey.trim()
-            form.id != null -> serviceApiKey(form.id)
-            else -> null
+        val (password, apiKey) = credentials.withLock {
+            val stored = form.id?.takeIf { form.matches(loadService(it)) }
+            val key = if (form.useApiKey) form.apiKey?.takeIf { it.isNotBlank() } ?: stored?.let { serviceApiKey(it) } else null
+            val pass = if (!form.useApiKey) form.password?.takeIf { it.isNotBlank() } ?: stored?.let { servicePassword(it) } else null
+            pass to key
         }
         val probe = ServiceConnection(
             id = id,
@@ -289,19 +341,28 @@ class PanelRepository @Inject constructor(
             ServiceType.EMBY -> emby.fetch(
                 connection.url,
                 connection.username,
-                password ?: servicePassword(connection.id),
-                apiKey ?: serviceApiKey(connection.id),
+                password,
+                apiKey,
                 now,
             )
         }
     }
 
+    // Never let an in-flight response restore a previous target under newly saved credentials.
+    private suspend fun updateBudget(before: ApiBudgetConfig, after: ApiBudgetConfig) = credentials.withLock {
+        if (apiBudgetDao.get(before.id) == before) apiBudgetDao.update(after)
+    }
+
+    private suspend fun updateService(before: ServiceConnection, after: ServiceConnection) = credentials.withLock {
+        if (loadService(before.id) == before) serviceDao.update(after.redacted())
+    }
+
     private suspend fun recordBudgetError(config: ApiBudgetConfig, e: PanelFetchException) {
-        apiBudgetDao.update(config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
+        updateBudget(config, config.copy(lastError = e.reason.name, lastUpdatedAt = time.now()))
     }
 
     private suspend fun recordServiceError(connection: ServiceConnection, e: PanelFetchException) {
-        serviceDao.update(connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
+        updateService(connection, connection.copy(lastError = e.reason.name, lastRefreshAt = time.now()))
     }
 
     companion object {

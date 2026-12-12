@@ -58,7 +58,7 @@ class AppLockViewModel @Inject constructor(
         viewModelScope.launch {
             val until = controller.lockedUntil()
             if (until != null) {
-                startCountdown(until)
+                startCountdown()
             } else {
                 countdown?.cancel()
                 local.update { it.copy(lockoutSeconds = 0) }
@@ -97,17 +97,17 @@ class AppLockViewModel @Inject constructor(
                 }
                 is VerifyResult.LockedOut -> {
                     local.update { it.copy(verifying = false, entered = "", attemptsLeft = null, shakeKey = it.shakeKey + 1) }
-                    startCountdown(result.until)
+                    startCountdown()
                 }
             }
         }
     }
 
-    private fun startCountdown(until: Instant) {
+    private fun startCountdown() {
         countdown?.cancel()
         countdown = viewModelScope.launch {
             while (true) {
-                val left = secondsLeft(until, time.now())
+                val left = controller.lockedUntil()?.let { secondsLeft(it, time.now()) } ?: 0
                 local.update { it.copy(lockoutSeconds = left) }
                 if (left <= 0) break
                 delay(1_000)

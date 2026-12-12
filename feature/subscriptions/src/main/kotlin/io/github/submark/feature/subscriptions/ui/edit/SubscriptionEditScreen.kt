@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.edit
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -232,7 +234,8 @@ fun SubscriptionEditScreen(state: SubscriptionEditUiState, snackbarHost: Snackba
         )
     }
     state.duplicateOf?.let { existing ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = actions.dismissDuplicate,
             title = { Text(stringResource(R.string.subscriptions_edit_duplicate_title)) },
             text = { Text(stringResource(R.string.subscriptions_edit_duplicate_message, existing.name)) },
@@ -259,6 +262,11 @@ private fun EditForm(state: SubscriptionEditUiState, form: SubscriptionForm, act
         if (form.kind != FormKind.LIFETIME) PaymentCard(state, form, errors, actions)
         if (form.kind == FormKind.LIFETIME && state.options.wallets.isNotEmpty()) LifetimeWalletCard(state, form, actions)
         if (form.kind == FormKind.BUNDLE && !state.isEdit) BundleCard(state, form, errors, actions)
+        state.sharingId?.takeIf { form.kind != FormKind.WISHLIST }?.let { id ->
+            TextButton(onClick = { actions.navigate(io.github.submark.core.ui.navigation.SharedSettingsRoute(id)) }) {
+                Text(stringResource(R.string.subscriptions_detail_shared_title))
+            }
+        }
         AdditionalCard(state, form, errors, actions)
         if (state.showErrors && errors.isNotEmpty()) {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {

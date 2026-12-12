@@ -57,7 +57,9 @@ class UpcomingWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val state = runCatching { WidgetLoader(context).upcoming(limit = MAX_ROWS) }.getOrNull()
+        val loader = WidgetLoader(context)
+        val protected = runCatching { loader.isProtected() }.getOrDefault(true)
+        val state = if (protected) null else runCatching { loader.upcoming(limit = MAX_ROWS) }.getOrNull()
         provideContent {
             GlanceTheme {
                 val size = LocalSize.current
@@ -67,7 +69,15 @@ class UpcomingWidget : GlanceAppWidget() {
                     else -> MEDIUM_ROWS
                 }
                 val showMarkPaid = size.width >= MARK_PAID_MIN_WIDTH
-                if (state == null) {
+                if (protected) {
+                    Box(
+                        GlanceModifier.fillMaxSize().background(GlanceTheme.colors.background)
+                            .clickable(actionStartActivity(openAppIntent(context, null))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(context.getString(R.string.widget_unlock), style = TextStyle(color = GlanceTheme.colors.onBackground))
+                    }
+                } else if (state == null) {
                     ErrorContent(context)
                 } else {
                     Content(context, state, rowLimit, showMarkPaid)
@@ -229,6 +239,10 @@ class MarkPaidCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[SubscriptionIdKey] ?: return
         val name = parameters[SubscriptionNameKey].orEmpty()
+        if (WidgetLoader(context).isProtected()) {
+            context.startActivity(openAppIntent(context, id))
+            return
+        }
         val service = EntryPointAccessors.fromApplication(context, MarkPaidEntryPoint::class.java).subscriptionService()
         val result = service.markPaid(id, newCycle = false, source = PaymentSource.WIDGET)
         val textRes = if (result.isSuccess) R.string.widget_marked_paid else R.string.widget_mark_failed

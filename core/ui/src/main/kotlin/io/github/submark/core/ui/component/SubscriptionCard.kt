@@ -94,6 +94,7 @@ fun SubscriptionCard(
     modifier: Modifier = Modifier,
     cycleText: String? = null,
     totalPriceText: String? = null,
+    extraPrices: List<String> = emptyList(),
     dateText: String? = null,
     secondaryText: String? = null,
     iconType: IconType? = null,
@@ -136,8 +137,8 @@ fun SubscriptionCard(
                 if (dueDate != null && today != null) CountdownBadge(dueDate, today)
             }
             when (variant) {
-                SubscriptionCardVariant.LIST -> ListLayout(name, priceText, cycleText, totalPriceText, dateText, secondaryText, badges, icon, countdown)
-                SubscriptionCardVariant.GRID -> GridLayout(name, priceText, cycleText, totalPriceText, dateText, secondaryText, badges, icon, countdown)
+                SubscriptionCardVariant.LIST -> ListLayout(name, priceText, cycleText, totalPriceText, extraPrices, dateText, secondaryText, badges, icon, countdown)
+                SubscriptionCardVariant.GRID -> GridLayout(name, priceText, cycleText, totalPriceText, extraPrices, dateText, secondaryText, badges, icon, countdown)
             }
         }
     }
@@ -149,6 +150,7 @@ private fun ListLayout(
     priceText: String,
     cycleText: String?,
     totalPriceText: String?,
+    extraPrices: List<String>,
     dateText: String?,
     secondaryText: String?,
     badges: List<SubscriptionBadge>,
@@ -168,6 +170,7 @@ private fun ListLayout(
             Column(horizontalAlignment = Alignment.End) {
                 PriceLine(priceText, cycleText)
                 totalPriceText?.let { SubtleLine(it) }
+                extraPrices.forEach { SubtleLine(it) }
             }
             countdown()
         }
@@ -180,6 +183,7 @@ private fun GridLayout(
     priceText: String,
     cycleText: String?,
     totalPriceText: String?,
+    extraPrices: List<String>,
     dateText: String?,
     secondaryText: String?,
     badges: List<SubscriptionBadge>,
@@ -196,6 +200,7 @@ private fun GridLayout(
         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         PriceLine(priceText, cycleText)
         totalPriceText?.let { SubtleLine(it) }
+        extraPrices.forEach { SubtleLine(it) }
         SubtleLine(listOfNotNull(secondaryText, dateText).joinToString(" · "))
         BadgeRow(badges)
     }

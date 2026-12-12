@@ -24,7 +24,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -39,10 +38,10 @@ import kotlin.math.roundToInt
 @Composable
 internal fun PasscodeDots(filled: Int, shakeKey: Int, isError: Boolean, modifier: Modifier = Modifier) {
     val offset = remember { Animatable(0f) }
-    val haptics = LocalHapticFeedback.current
+    val haptics = io.github.submark.core.ui.component.appHaptics()
     LaunchedEffect(shakeKey) {
         if (shakeKey == 0) return@LaunchedEffect
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics?.performHapticFeedback(HapticFeedbackType.LongPress)
         offset.animateTo(
             0f,
             keyframes {

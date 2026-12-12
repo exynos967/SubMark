@@ -16,4 +16,7 @@
     <string name="startup_alert_wallet">自动付款无法从关联钱包扣款：%1$s</string>
     <string name="startup_alert_review_trial">去处理</string>
     <string name="startup_alert_later">稍后</string>
+    <string name="security_recovery">安全配置无法读取，数据已锁定。请重启重试；若仍失败，请恢复可信备份或联系支持。</string>
+    <string name="startup_failed">基础数据初始化失败</string>
+    <string name="startup_retry">重试</string>
 </resources>

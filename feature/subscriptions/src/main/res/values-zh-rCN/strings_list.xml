@@ -101,4 +101,6 @@
     <plurals name="subscriptions_folder_tags_more">
         <item quantity="other">%1$s 及另外 %2$d 个</item>
     </plurals>
+    <string name="subscriptions_iap_label">累计内购</string>
+    <string name="subscriptions_iap_total">累计内购 %1$s</string>
 </resources>

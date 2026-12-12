@@ -104,6 +104,7 @@ data class EditOptions(
 
 data class SubscriptionEditUiState(
     val isEdit: Boolean,
+    val sharingId: String? = null,
     val loading: Boolean = true,
     val notFound: Boolean = false,
     val today: LocalDate = LocalDate.MIN,
@@ -204,6 +205,7 @@ class SubscriptionEditViewModel @Inject constructor(
         val fields = form?.let { SubscriptionFormLogic.applicableFields(opts.allFields, it.categoryId) }.orEmpty()
         SubscriptionEditUiState(
             isEdit = isEdit,
+            sharingId = s.base?.takeIf { opts.addForm.showSharing(it.isShared) }?.id,
             loading = !s.loaded,
             notFound = s.notFound,
             today = time.today(),
