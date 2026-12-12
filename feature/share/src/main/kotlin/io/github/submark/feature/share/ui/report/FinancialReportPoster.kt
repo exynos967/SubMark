@@ -96,13 +96,11 @@ fun FinancialReportPoster(
                 )
             }
             if (state.showGeneratedDate) {
-                state.generatedDate?.let {
-                    Text(
-                        DateLabels.formatDate(it),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.onBackground.copy(alpha = 0.5f),
-                    )
-                }
+                Text(
+                    DateLabels.formatDate(state.generatedDate),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onBackground.copy(alpha = 0.5f),
+                )
             }
         }
 

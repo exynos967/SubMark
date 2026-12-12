@@ -20,7 +20,10 @@ import io.github.submark.feature.analytics.data.LifecycleNumbers
 import io.github.submark.feature.analytics.data.paymentPoints
 import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.repository.SubscriptionItem
-import io.github.submark.core.domain.ExpenseRates
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import io.github.submark.feature.analytics.data.lifecycleNumbers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,19 +69,28 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
 
     private val route = savedStateHandle.toRoute<SubscriptionAnalyticsRoute>()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<SubscriptionAnalyticsUiState> = combine(
-        subscriptions.observeItem(route.subscriptionId),
-        payments.observeForSubscription(route.subscriptionId),
-        time.todayFlow(),
-        currencies.observeCurrencies(),
-    ) { item, records, today, _ ->
-        val sub = item?.subscription ?: return@combine SubscriptionAnalyticsUiState(loading = false, notFound = true)
-        val rates = ExpenseRates.load(records, sub.currencyCode, currencies::historicalConverter)
+        subscriptions.observeItem(route.subscriptionId), time.todayFlow(), ::Pair,
+    ).flatMapLatest { (item, today) ->
+        if (item == null) return@flatMapLatest flowOf(SubscriptionAnalyticsUiState(loading = false, notFound = true))
+        currencies.observeRatedPayments(
+            payments.observeForSubscription(route.subscriptionId), item.subscription.currencyCode, today, viewModelScope,
+        ).map { rated -> buildState(item, today, rated) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionAnalyticsUiState())
+
+    private fun buildState(
+        item: SubscriptionItem,
+        today: LocalDate,
+        rated: CurrencyRepository.RatedPayments,
+    ): SubscriptionAnalyticsUiState {
+        val sub = item.subscription
+        val (records, rates) = rated
         val points = paymentPoints(records, rates)
         val missing = points.count { it.amount == null } + if (item.ownPrice == null) 1 else 0
         val estimated = records.count { it.isExpense && rates.estimated(it) }
 
-        if (sub.kind == SubscriptionKind.LIFETIME) {
+        return if (sub.kind == SubscriptionKind.LIFETIME) {
             val daysOwned = (today.toEpochDay() - sub.startDate.toEpochDay()).coerceAtLeast(1)
             SubscriptionAnalyticsUiState(
                 loading = false,
@@ -122,7 +134,7 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
                 projectedAnnual = if (price == null) null else cycle?.let { CostCalculator.annualize(price, it) },
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionAnalyticsUiState())
+    }
 }
 
 internal fun SubscriptionItem.dailyHoldingCost(daysOwned: Long): BigDecimal? =

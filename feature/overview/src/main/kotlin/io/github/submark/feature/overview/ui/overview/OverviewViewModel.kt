@@ -16,6 +16,8 @@ import io.github.submark.core.data.settings.SummaryPeriod
 import io.github.submark.core.data.settings.SpendingMode
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.ExpenseRates
+import io.github.submark.core.domain.ConvertedTotal
+import io.github.submark.core.domain.convertedTotal
 import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Currency
@@ -67,7 +69,7 @@ data class OverviewUiState(
     val estimatedCount: Int = 0,
     val projectionRateMissing: Boolean = false,
     val periodProjectedTotal: BigDecimal = BigDecimal.ZERO,
-    val lifetimeTotal: BigDecimal = BigDecimal.ZERO,
+    val lifetimeTotal: ConvertedTotal = ConvertedTotal(),
 
     // ---- Counts ----
     val subscriptionCount: Int = 0,
@@ -100,7 +102,7 @@ data class OverviewUiState(
     /** Overview budget fields; null = no budget set. */
     val annualBudget: BigDecimal? = null,
     val budgetRateMissing: Boolean = false,
-    val annualSpentYtd: BigDecimal = BigDecimal.ZERO,
+    val annualSpentYtd: ConvertedTotal = ConvertedTotal(),
 )
 
 data class MarkTarget(
@@ -149,7 +151,10 @@ class OverviewViewModel @Inject constructor(
             val paymentFrom = minOf(periodStart.minusMonths(3), LocalDate.of(env.today.year, 1, 1))
             combine(
                 subscriptions.observeAll(),
-                payments.observeBetween(paymentFrom, PaymentProjection.windowEnd(periodEnd, env.today)),
+                currencies.observeRatedPayments(
+                    payments.observeBetween(paymentFrom, PaymentProjection.windowEnd(periodEnd, env.today)),
+                    env.settings.money.defaultCurrencyCode, env.today, viewModelScope,
+                ),
                 currencies.observeCurrencies(),
                 currencies.observeConverter(),
                 walletService.observeWallets(),
@@ -158,8 +163,7 @@ class OverviewViewModel @Inject constructor(
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
                 val subs = values[0] as List<Subscription>
-                @Suppress("UNCHECKED_CAST")
-                val payList = values[1] as List<PaymentRecord>
+                val rated = values[1] as CurrencyRepository.RatedPayments
                 @Suppress("UNCHECKED_CAST")
                 val curList = values[2] as List<Currency>
                 @Suppress("UNCHECKED_CAST")
@@ -171,16 +175,17 @@ class OverviewViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val userShares = values[6] as Map<String, BigDecimal?>
                 latestUserShares = userShares
-                buildState(env, subs, payList, curList, converter, wallets, priceSummary, userShares)
+                buildState(env, subs, rated.records, rated.rates, curList, converter, wallets, priceSummary, userShares)
             }
         }
         .combine(markTargetFlow) { state, mark -> state.copy(markTarget = mark) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OverviewUiState())
 
-    private suspend fun buildState(
+    private fun buildState(
         env: Env,
         subs: List<Subscription>,
         payList: List<PaymentRecord>,
+        rates: ExpenseRates,
         curList: List<Currency>,
         converter: CurrencyConverter,
         wallets: List<io.github.submark.core.model.Wallet> = emptyList(),
@@ -192,7 +197,6 @@ class OverviewViewModel @Inject constructor(
         val includeChildren = s.subscriptions.showChildSubscriptions
         val visible = subs.filter { includeChildren || it.parentId == null }
         val defaultCode = s.money.defaultCurrencyCode
-        val rates = ExpenseRates.load(payList, defaultCode, currencies::historicalConverter)
 
         val (periodStart, periodEnd) = periodRange(s.overview.period, today)
 
@@ -233,9 +237,9 @@ class OverviewViewModel @Inject constructor(
         val yearStart = LocalDate.of(today.year, 1, 1)
         val annualBudget = s.money.budgetInDefault(converter)
         val annualSpentYtd = rates.yearToDate(payList, today)
-        val lifetimeAmounts = visible.filter { it.kind == SubscriptionKind.LIFETIME }.map { sub ->
+        val lifetimeTotal = convertedTotal(visible.filter { it.kind == SubscriptionKind.LIFETIME }.map { sub ->
             lifetimeAmount(sub, userShares, converter, defaultCode)
-        }
+        })
         // Count each expense once even when it appears in the budget and recent payments.
         val recurringIds = subs.filter { it.kind == SubscriptionKind.REGULAR }.mapTo(mutableSetOf()) { it.id }
         val recentIds = recentPayments.mapNotNull { it.payment?.id }.toSet()
@@ -277,10 +281,10 @@ class OverviewViewModel @Inject constructor(
                 date in periodStart..periodEnd && rows.any { it.subscription.kind == SubscriptionKind.REGULAR && it.amount == null }
             },
             periodProjectedTotal = paidThisPeriod + scheduledThisPeriod,
-            lifetimeTotal = lifetimeAmounts.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add),
+            lifetimeTotal = lifetimeTotal,
             today = today,
             unconvertedCount = relevant.count { rates.amount(it) == null } + missingDues +
-                (if (lifetimeMode) lifetimeAmounts.count { it == null } else 0),
+                (if (lifetimeMode) lifetimeTotal.missing else 0),
             estimatedCount = relevant.count(rates::estimated),
             subscriptionCount = subCount,
             purchaseCount = purchaseCount,

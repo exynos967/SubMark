@@ -18,13 +18,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
+import java.time.LocalDate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class ShareUiState(
     val loading: Boolean = true,
+    val today: LocalDate = LocalDate.EPOCH,
     val notFound: Boolean = false,
     val subscription: Subscription? = null,
     val category: Category? = null,
@@ -46,6 +47,7 @@ class ShareSubscriptionViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val settings: SettingsRepository,
     subscriptions: SubscriptionRepository,
+    time: TimeProvider,
 ) : ViewModel() {
 
     private val route = savedStateHandle.toRoute<ShareSubscriptionRoute>()
@@ -109,7 +111,8 @@ class ShareSubscriptionViewModel @Inject constructor(
             includePrivate = includePrivate,
             qr = qr,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareUiState())
+    }.combine(time.todayFlow()) { state, today -> state.copy(today = today) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareUiState(today = time.today()))
 
     fun setSharerName(name: String) {
         edit { it.copy(sharerName = name) }

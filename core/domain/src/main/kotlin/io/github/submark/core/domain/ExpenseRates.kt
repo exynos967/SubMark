@@ -18,9 +18,8 @@ class ExpenseRates private constructor(
     fun estimated(record: PaymentRecord): Boolean =
         rates[record.paymentDate]?.usesFallback(record.currencyCode, code) == true && amount(record) != null
 
-    fun yearToDate(records: List<PaymentRecord>, today: LocalDate): BigDecimal =
-        records.asSequence().filter { it.isExpense && it.paymentDate in today.withDayOfYear(1)..today }
-            .mapNotNull(::amount).fold(BigDecimal.ZERO, BigDecimal::add)
+    fun yearToDate(records: List<PaymentRecord>, today: LocalDate): ConvertedTotal =
+        convertedTotal(records.filter { it.isExpense && it.paymentDate in today.withDayOfYear(1)..today }.map(::amount))
 
     companion object {
         suspend fun load(
@@ -32,6 +31,19 @@ class ExpenseRates private constructor(
             return ExpenseRates(code, dates.associateWith { historicalConverter(it) })
         }
     }
+}
+
+/** Empty input is zero; a nonempty collection with no known amount has no total. */
+data class ConvertedTotal(val amount: BigDecimal? = BigDecimal.ZERO, val missing: Int = 0)
+
+fun convertedTotal(amounts: List<BigDecimal?>, missingCount: Int = 0): ConvertedTotal {
+    var missing = missingCount
+    var total = BigDecimal.ZERO
+    for (amount in amounts) {
+        if (amount == null) missing++ else total += amount
+    }
+    val allUnknown = missing > 0 && missing == amounts.size + missingCount
+    return ConvertedTotal(total.takeUnless { allUnknown }, missing)
 }
 
 data class BudgetUsage(val percent: BigDecimal, val progress: Float)

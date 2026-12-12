@@ -112,14 +112,14 @@ fun FinancialDetailScreen(
                             label = stringResource(R.string.money_fin_from),
                             date = state.customFrom,
                             onDateChange = onCustomFrom,
-                            today = java.time.LocalDate.now(),
+                            today = state.today,
                             modifier = Modifier.weight(1f),
                         )
                         DatePickerField(
                             label = stringResource(R.string.money_fin_to),
                             date = state.customTo,
                             onDateChange = onCustomTo,
-                            today = java.time.LocalDate.now(),
+                            today = state.today,
                             modifier = Modifier.weight(1f),
                         )
                     }

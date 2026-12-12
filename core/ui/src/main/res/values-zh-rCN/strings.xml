@@ -230,6 +230,7 @@
     <string name="ui_pm_paypal">PayPal</string>
     <string name="ui_pm_wechat_pay">微信支付</string>
     <string name="ui_budget_rate_missing">缺少汇率，无法计算预算使用率。</string>
+    <string name="ui_converted_only">%1$s（仅已换算部分）</string>
     <string name="ui_unconverted_count">缺少汇率，%1$d 笔金额未计入合计。</string>
     <string name="ui_estimated_count">%1$d 笔付款缺少历史汇率，已按当前汇率估算。</string>
     <string name="ui_rate_missing">暂无汇率</string>

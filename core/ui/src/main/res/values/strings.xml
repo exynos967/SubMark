@@ -255,6 +255,7 @@
     <string name="ui_pm_paypal">PayPal</string>
     <string name="ui_pm_wechat_pay">WeChat Pay</string>
     <string name="ui_budget_rate_missing">Budget unavailable: missing exchange rate.</string>
+    <string name="ui_converted_only">%1$s (converted amounts only)</string>
     <string name="ui_unconverted_count">Missing exchange rates: %1$d amounts excluded from totals.</string>
     <string name="ui_estimated_count">Current rates used to estimate %1$d payments without historical rates.</string>
     <string name="ui_rate_missing">Exchange rate unavailable</string>

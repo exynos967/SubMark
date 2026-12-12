@@ -123,9 +123,10 @@ fun SubscriptionAnalyticsScreen(
                             SectionCard(title = stringResource(R.string.analytics_detail_payment_trend_title)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     val life = uiState.lifecycle
-                                    if (life?.highest == null) {
+                                    if (life == null || life.convertedCount == 0) {
                                         Text(
-                                            stringResource(R.string.analytics_detail_no_payments),
+                                            if (life == null || life.paymentCount == 0) stringResource(R.string.analytics_detail_no_payments)
+                                            else stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -156,11 +157,13 @@ fun SubscriptionAnalyticsScreen(
                                     uiState.lifecycle?.let { life ->
                                         DetailRow(
                                             stringResource(R.string.analytics_detail_actual_daily),
-                                            formatMoney(life.actualDaily, code),
+                                            life.actualDaily?.let { formatMoney(it, code) }
+                                                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                                         )
                                         DetailRow(
                                             stringResource(R.string.analytics_detail_actual_monthly),
-                                            formatMoney(life.actualMonthly, code),
+                                            life.actualMonthly?.let { formatMoney(it, code) }
+                                                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                                         )
                                     }
                                 }
@@ -178,7 +181,8 @@ fun SubscriptionAnalyticsScreen(
                                         )
                                         DetailRow(
                                             stringResource(R.string.analytics_detail_actual),
-                                            formatMoney(life.actualTotal, code),
+                                            life.actualTotal?.let { formatMoney(it, code) }
+                                                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                                         )
                                     }
                                 }

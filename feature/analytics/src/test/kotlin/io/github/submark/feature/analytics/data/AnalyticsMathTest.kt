@@ -39,6 +39,54 @@ class AnalyticsMathTest {
         startDate = today.minusDays(2), createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 
+    @Test fun allUnknownStillCountsPaymentsButNeverReportsZeroCostOrBudget() = runTest {
+        val records = listOf(record("XYZ"), record("XYZ", kind = PaymentKind.IN_APP_PURCHASE))
+        val rates = ExpenseRates.load(records, "CNY") { CurrencyConverter(emptyMap()) }
+        val life = lifecycleNumbers(paymentPoints(records, rates), today.minusDays(3), today, BigDecimal.TEN, null)
+        assertThat(life.paymentCount).isEqualTo(2)
+        assertThat(life.convertedCount).isEqualTo(0)
+        assertThat(life.completedCycles).isEqualTo(1)
+        assertThat(life.actualTotal).isNull()
+        assertThat(life.actualDaily).isNull()
+        assertThat(life.actualMonthly).isNull()
+        assertThat(life.averagePayment).isNull()
+        assertThat(life.lastChange).isNull()
+        val spending = spendingForMode(records, emptyMap(), SpendingMode.LIFETIME, today, rates, true)
+        assertThat(spending.spentYearToDate.amount).isNull()
+        assertThat(spending.spentYearToDate.missing).isEqualTo(2)
+        assertThat(rates.yearToDate(emptyList(), today).amount).isEqualTo(BigDecimal.ZERO)
+        assertThat(rates.yearToDate(listOf(record("CNY").copy(amount = BigDecimal.ZERO)), today).amount)
+            .isEqualTo(BigDecimal.ZERO)
+    }
+
+    @Test fun sameDayChangeUsesCreationOrderEvenWhenNewestIsFirst() = runTest {
+        val first = record("CNY")
+        val second = first.copy(amount = BigDecimal("20"), createdAt = first.createdAt.plusSeconds(5))
+        val records = listOf(second, first)
+        val rates = ExpenseRates.load(records, "CNY") { error("same currency") }
+        val life = lifecycleNumbers(paymentPoints(records, rates), today, today, BigDecimal.TEN, null)
+        assertThat(life.lastChange).isEqualToIgnoringScale(BigDecimal.TEN)
+    }
+
+    @Test fun heatmapCountsUnknownExpensesButNotFailedOrOtherModePayments() = runTest {
+        val subs = listOf(purchase, purchase.copy(id = "sub", kind = SubscriptionKind.REGULAR)).associateBy { it.id }
+        val records = listOf(
+            record("XYZ"), record("XYZ"), record("CNY", today.minusDays(1)),
+            record("XYZ").copy(subscriptionId = "buy"), record("XYZ").copy(status = PaymentStatus.FAILED),
+        )
+        val rates = ExpenseRates.load(records, "CNY") { CurrencyConverter(emptyMap()) }
+        val spending = spendingForMode(records, subs, SpendingMode.SUBSCRIPTIONS, today, rates, true)
+        val cells = heatmap(spending.paid, today, 2, spending.missingDates)
+        assertThat(cells.last().count).isEqualTo(2)
+        assertThat(cells.last().level).isEqualTo(HeatLevel.HIGH)
+        assertThat(cells.last().total.amount).isNull()
+        assertThat(cells.first().total.amount).isEqualTo(BigDecimal.TEN)
+        val stats = heatmapStats(cells)
+        assertThat(stats.total).isEqualTo(3)
+        assertThat(stats.averagePerDay).isEqualToIgnoringScale(BigDecimal("1.5"))
+        assertThat(stats.peakIndex).isEqualTo(1)
+    }
+
     @Test fun lifecycleConvertsAtEachPaymentDateAndCountsOnlyRegularCycles() = runTest {
         val payments = listOf(
             record("USD", today.minusDays(1)), record("USD", kind = PaymentKind.EXTENSION),
@@ -80,7 +128,8 @@ class AnalyticsMathTest {
         fun spending(mode: SpendingMode) = spendingForMode(payments, subs, mode, today, rates, true)
         val regular = spending(SpendingMode.SUBSCRIPTIONS)
         val lifetime = spending(SpendingMode.LIFETIME)
-        assertThat(regular.spentYearToDate).isEqualToIgnoringScale(BigDecimal("80"))
+        assertThat(regular.spentYearToDate.missing).isEqualTo(1)
+        assertThat(regular.spentYearToDate.amount).isEqualToIgnoringScale(BigDecimal("80"))
         assertThat(lifetime.spentYearToDate).isEqualTo(regular.spentYearToDate)
         assertThat(lifetime.paid.single().amount).isEqualTo(BigDecimal.TEN)
         assertThat(regular.paid.map { it.amount }).containsExactly(BigDecimal("70"), BigDecimal.TEN)
@@ -263,7 +312,7 @@ class AnalyticsMathTest {
         assertThat(life.completedCycles).isEqualTo(3)
         assertThat(life.daysToNext).isEqualTo(26)
         assertThat(life.theoryTotal).isEqualToIgnoringScale(BigDecimal("30"))
-        assertThat(life.actualTotal.compareTo(BigDecimal("30"))).isEqualTo(0)
+        assertThat(requireNotNull(life.actualTotal).compareTo(BigDecimal("30"))).isEqualTo(0)
         assertThat(life.highest!!.compareTo(BigDecimal("12"))).isEqualTo(0)
         assertThat(life.lowest!!.compareTo(BigDecimal("8"))).isEqualTo(0)
         assertThat(life.averagePayment!!.compareTo(BigDecimal("10"))).isEqualTo(0)
@@ -271,7 +320,7 @@ class AnalyticsMathTest {
         assertThat(life.subscribedDays).isEqualTo(64)
         assertThat(life.actualDaily).isGreaterThan(BigDecimal.ZERO)
         // monthly ~= daily * 30.44
-        assertThat(life.actualMonthly).isGreaterThan(life.actualDaily)
+        assertThat(life.actualMonthly).isGreaterThan(requireNotNull(life.actualDaily))
     }
 
     @Test
@@ -284,7 +333,7 @@ class AnalyticsMathTest {
             nextPaymentDate = null,
         )
         assertThat(life.completedCycles).isEqualTo(0)
-        assertThat(life.actualTotal.compareTo(BigDecimal("0"))).isEqualTo(0)
+        assertThat(requireNotNull(life.actualTotal).compareTo(BigDecimal("0"))).isEqualTo(0)
         assertThat(life.highest).isNull()
         assertThat(life.lastChange).isNull()
         assertThat(life.daysToNext).isNull()

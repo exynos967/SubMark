@@ -48,7 +48,6 @@ import io.github.submark.feature.share.R
 import io.github.submark.feature.share.data.PosterSaveResult
 import io.github.submark.feature.share.data.PosterStorage
 import io.github.submark.feature.share.ui.rememberPosterTask
-import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
@@ -83,7 +82,7 @@ fun FinancialReportPosterScreen(
     val savedMessage = stringResource(R.string.share_saved_toast)
     val saveFailedMessage = stringResource(R.string.share_save_failed)
     val shareText = stringResource(R.string.report_share_text)
-    val today = uiState.generatedDate ?: LocalDate.now()
+    val today = uiState.generatedDate
 
     val start = uiState.periodStart ?: today.withDayOfMonth(1)
     val end = uiState.periodEnd ?: today.withDayOfMonth(today.lengthOfMonth())

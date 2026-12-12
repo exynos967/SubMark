@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import io.github.submark.core.ui.component.RateNotice
+import io.github.submark.core.ui.component.display
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -239,14 +240,17 @@ private fun OverviewSection(
             if (uiState.budgetRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
             val budget = uiState.annualBudget
             if (budget != null && budget.signum() > 0) {
-                val usage = io.github.submark.core.domain.budgetUsage(uiState.spentYearToDate, budget)
+                val spent = uiState.spentYearToDate
+                val usage = spent.amount?.let { io.github.submark.core.domain.budgetUsage(it, budget) }
                 Column {
                     StatRow(
                         label = stringResource(R.string.analytics_overview_budget_usage),
-                        value = "${usage.percent.toPlainString()}%",
+                        value = spent.display { "${requireNotNull(usage).percent.toPlainString()}%" },
                     )
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(progress = { usage.progress }, modifier = Modifier.fillMaxWidth())
+                    if (usage != null) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(progress = { usage.progress }, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
@@ -368,7 +372,7 @@ private fun HeatmapSection(uiState: AnalyticsUiState) {
                     StatRow(stringResource(R.string.analytics_heatmap_count_label), selected.count.toString())
                     StatRow(
                         stringResource(R.string.analytics_trend_amount),
-                        formatMoney(selected.amount, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode], hideDecimals = uiState.hideDecimalPlaces),
+                        selected.total.display { formatMoney(it, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode], hideDecimals = uiState.hideDecimalPlaces) },
                     )
                     StatRow(stringResource(R.string.analytics_heatmap_title), levelLabels[selected.level.level])
                 }

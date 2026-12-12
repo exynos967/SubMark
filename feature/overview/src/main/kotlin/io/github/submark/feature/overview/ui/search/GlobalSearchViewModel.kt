@@ -17,6 +17,8 @@ import io.github.submark.core.data.settings.SearchSettings
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.model.IconType
 import io.github.submark.core.model.PaymentRecord
+import io.github.submark.core.model.PaymentMethod
+import io.github.submark.core.ui.format.presetNameRes
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -103,17 +105,20 @@ private fun Category.matchesCategory(query: String, presetName: (Category) -> St
         systemKey?.name?.contains(query, ignoreCase = true) == true ||
         presetName(this)?.contains(query, ignoreCase = true) == true
 
-private fun SubscriptionItem.matchesMetadata(
+internal fun PaymentMethod.searchNames(resolve: (Int) -> String): List<String> =
+    listOfNotNull(name, presetNameRes()?.let(resolve))
+
+internal fun SubscriptionItem.matchesMetadata(
     query: String,
-    methods: Map<String, String>,
+    methods: Map<String, List<String>>,
     presetName: (Category) -> String?,
 ): Boolean = tags.any { it.name.contains(query, ignoreCase = true) } ||
-    methods[subscription.paymentMethodId]?.contains(query, ignoreCase = true) == true ||
+    methods[subscription.paymentMethodId]?.any { it.contains(query, ignoreCase = true) } == true ||
     category?.matchesCategory(query, presetName) == true
 
 internal fun SubscriptionItem.matchesSearch(
     query: String,
-    methods: Map<String, String>,
+    methods: Map<String, List<String>>,
     presetName: (Category) -> String?,
 ): Boolean = subscription.run {
     name.contains(query, ignoreCase = true) || note?.contains(query, ignoreCase = true) == true ||
@@ -181,7 +186,7 @@ class GlobalSearchViewModel @Inject constructor(
     private fun runSearch(query: String, scope: SearchScope): Flow<List<SearchResult>> {
         val q = query.trim().lowercase()
         val items = combine(subscriptions.observeItems(), paymentMethods.observeAll()) { list, methods ->
-            val names = methods.associate { it.id to it.name }
+            val names = methods.associate { it.id to it.searchNames(context::getString) }
             list to names
         }
         return when (scope) {
@@ -198,7 +203,7 @@ class GlobalSearchViewModel @Inject constructor(
 
     private fun presetName(category: Category): String? = category.systemKey?.let { context.getString(it.labelRes) }
 
-    private fun toSubRows(query: String, items: List<SubscriptionItem>, methods: Map<String, String>): List<SearchResult.SubscriptionRow> =
+    private fun toSubRows(query: String, items: List<SubscriptionItem>, methods: Map<String, List<String>>): List<SearchResult.SubscriptionRow> =
         items.filter { it.matchesSearch(query, methods, ::presetName) }
             .map { it.subscription }
             .filter { it.kind != SubscriptionKind.WISHLIST }
@@ -219,7 +224,7 @@ class GlobalSearchViewModel @Inject constructor(
     private fun toPaymentRows(
         query: String,
         items: List<SubscriptionItem>,
-        methods: Map<String, String>,
+        methods: Map<String, List<String>>,
         pays: List<PaymentRecord>,
     ): List<SearchResult.PaymentRow> {
         val subById = items.associate { it.id to it.subscription }

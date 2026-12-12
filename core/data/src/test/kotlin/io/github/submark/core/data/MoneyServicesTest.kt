@@ -26,7 +26,15 @@ import io.github.submark.core.model.SubscriptionStatus
 import io.github.submark.core.model.WalletKind
 import io.github.submark.core.model.WalletTxnStatus
 import io.github.submark.core.model.WalletTxnType
+import io.github.submark.core.model.PaymentRecord
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -259,6 +267,86 @@ class MoneyServicesTest {
         assertThat(converted!!.compareTo(BigDecimal("960"))).isEqualTo(0)
     }
 
+    private fun historyRepository(source: ExchangeRateSource) = CurrencyRepository(
+        h.db.currencyDao(), h.db.subscriptionDao(), h.db.paymentDao(), h.db.walletDao(),
+        h.settings, listOf(source), h.time, TransactionRunner(h.db),
+    )
+
+    private fun foreignPayment() = PaymentRecord(
+        subscriptionId = "sub", amount = BigDecimal.TEN, currencyCode = "USD",
+        paymentDate = h.time.today.minusDays(1), createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
+    )
+
+    @Test fun overviewAndCalendarRenderBeforeSlowProviderAndRefreshTogether() = runBlocking {
+        val payment = foreignPayment()
+        val calls = AtomicInteger()
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val repo = historyRepository(object : ExchangeRateSource {
+            override val provider = RateProvider.FRANKFURTER
+            override suspend fun latest(): RateSnapshot = error("unexpected latest")
+            override suspend fun historical(date: LocalDate): RateSnapshot {
+                calls.incrementAndGet()
+                started.complete(Unit)
+                resume.await()
+                return RateSnapshot(provider, date, mapOf("CNY" to BigDecimal("7")))
+            }
+        })
+        h.db.currencyDao().upsert(Currency("CNY", "CNY", "¥", isEnabled = true, usdRate = BigDecimal("6")))
+        assertThat(repo.cachedHistoricalConverter(payment.paymentDate).usesFallback("USD", "CNY")).isTrue()
+        assertThat(calls.get()).isEqualTo(0)
+        val snapshots = repo.observeRatedPayments(flowOf(listOf(payment)), "CNY", h.time.today, this)
+        val overview = snapshots.produceIn(this)
+        val calendar = snapshots.produceIn(this)
+        try {
+            withTimeout(10_000) {
+                started.await()
+                for (screen in listOf(overview, calendar)) {
+                    val initial = screen.receive().rates
+                    assertThat(initial.amount(payment)).isEqualToIgnoringScale(BigDecimal("60"))
+                    assertThat(initial.estimated(payment)).isTrue()
+                }
+                resume.complete(Unit)
+                for (screen in listOf(overview, calendar)) {
+                    val refreshed = screen.receive().rates
+                    assertThat(refreshed.amount(payment)).isEqualToIgnoringScale(BigDecimal("70"))
+                    assertThat(refreshed.estimated(payment)).isFalse()
+                }
+                assertThat(repo.historicalRateVersion.value).isGreaterThan(0L)
+                assertThat(snapshots.first().rates.estimated(payment)).isFalse()
+                assertThat(calls.get()).isEqualTo(1)
+            }
+        } finally {
+            resume.complete(Unit)
+            overview.cancel()
+            calendar.cancel()
+        }
+    }
+
+    @Test fun offlineMissingRatesStayUnknownAndResubscriptionDoesNotRetryImmediately() = runBlocking {
+        val payment = foreignPayment()
+        val calls = AtomicInteger()
+        val finished = CompletableDeferred<Unit>()
+        val repo = historyRepository(object : ExchangeRateSource {
+            override val provider = RateProvider.FRANKFURTER
+            override suspend fun latest(): RateSnapshot = error("unexpected latest")
+            override suspend fun historical(date: LocalDate): RateSnapshot {
+                calls.incrementAndGet()
+                throw java.io.IOException("offline")
+            }
+        })
+        h.db.currencyDao().upsert(Currency("CNY", "CNY", "¥", isEnabled = true))
+        val snapshots = repo.observeRatedPayments(flowOf(listOf(payment)), "CNY", h.time.today, this) {
+            if (it == null) finished.complete(Unit)
+        }
+        withTimeout(10_000) {
+            assertThat(snapshots.first().rates.amount(payment)).isNull()
+            finished.await()
+            assertThat(snapshots.first().rates.amount(payment)).isNull()
+            assertThat(calls.get()).isEqualTo(1)
+        }
+    }
+
     @Test fun historicalFallbackOnlyFillsMissingCodesAndNeverBackfillsEarlierWeekend() = runTest {
         val monday = LocalDate.of(2026, 3, 9)
         h.time.today = monday.plusDays(2)
@@ -283,7 +371,9 @@ class MoneyServicesTest {
         assertThat(rates.rate("CNY")).isEqualTo(BigDecimal("7"))
         assertThat(rates.usesFallback("THB", "USD")).isTrue()
         assertThat(rates.usesFallback("EUR", "CNY")).isFalse()
+        val version = repo.historicalRateVersion.value
         repo.preloadRecent(4).orFail()
+        assertThat(repo.historicalRateVersion.value).isGreaterThan(version)
         assertThat(dao.getHistorical(monday.minusDays(2), "EUR")).isNull()
         assertThat(dao.getHistorical(monday.minusDays(1), "EUR")).isNull()
         assertThat(dao.getHistorical(monday.plusDays(1), "EUR")!!.usdRate).isEqualTo(BigDecimal("2"))

@@ -63,7 +63,7 @@ data class ReportUiState(
     val subscriptionNames: Map<String, String> = emptyMap(),
     val defaultCurrencyCode: String = "USD",
     val currencySymbols: Map<String, String> = emptyMap(),
-    val generatedDate: LocalDate? = null,
+    val generatedDate: LocalDate,
 )
 
 enum class PeriodKind { MONTH, RANGE }
@@ -78,28 +78,24 @@ class FinancialReportPosterViewModel @Inject constructor(
     private val time: TimeProvider,
 ) : ViewModel() {
 
-    private val today = time.today()
-    private val periodFlow = MutableStateFlow<Pair<LocalDate, LocalDate>>(
-        YearMonth.from(today).atDay(1) to YearMonth.from(today).atEndOfMonth(),
-    )
+    private val periodFlow = MutableStateFlow<Pair<LocalDate, LocalDate>?>(null)
 
-    val uiState: StateFlow<ReportUiState> = combine(settings.settings, periodFlow) { s, period ->
-        s to period
-    }
-        .flatMapLatest { (s, period) ->
-            val (start, end) = period
+    val uiState: StateFlow<ReportUiState> = combine(settings.settings, periodFlow, time.todayFlow(), ::Triple)
+        .flatMapLatest { (s, period, today) ->
+            val (start, end) = period ?: (today.withDayOfMonth(1) to YearMonth.from(today).atEndOfMonth())
             combine(
                 payments.observeBetween(start, end),
                 subscriptions.observeAll(),
                 currencies.observeCurrencies(),
             ) { pays, subs, curs ->
-                buildState(s, start, end, pays, subs.associateBy { it.id }, curs.associate { it.code to it.symbol })
+                buildState(s, today, start, end, pays, subs.associateBy { it.id }, curs.associate { it.code to it.symbol })
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportUiState())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportUiState(generatedDate = time.today()))
 
     private suspend fun buildState(
         s: io.github.submark.core.data.settings.AppSettings,
+        today: LocalDate,
         start: LocalDate,
         end: LocalDate,
         allPays: List<PaymentRecord>,

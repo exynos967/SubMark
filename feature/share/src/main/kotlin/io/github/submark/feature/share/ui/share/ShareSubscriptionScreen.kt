@@ -56,7 +56,6 @@ import io.github.submark.feature.share.data.QrBitmap
 import io.github.submark.feature.share.data.QrPayloadCodec
 import io.github.submark.feature.share.ui.poster.SharePoster
 import io.github.submark.feature.share.ui.rememberPosterTask
-import java.time.LocalDate
 
 @Composable
 fun ShareSubscriptionRoute(
@@ -204,7 +203,7 @@ fun ShareSubscriptionScreen(
                                     description = uiState.description,
                                     style = uiState.posterStyle,
                                     qrBitmap = qrBitmap,
-                                    today = LocalDate.now(),
+                                    today = uiState.today,
                                 )
                             }
                         }

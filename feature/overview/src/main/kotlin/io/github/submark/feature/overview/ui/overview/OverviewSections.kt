@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.submark.core.data.settings.SummaryPeriod
 import io.github.submark.core.model.WalletKind
+import io.github.submark.core.ui.component.display
 import io.github.submark.core.ui.component.formatMoney
 import io.github.submark.core.ui.format.DateLabels
 import io.github.submark.core.ui.icon.SubscriptionIcon
@@ -149,7 +150,7 @@ internal fun HeroSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    formatMoney(uiState.lifetimeTotal, code, symbols[code]),
+                    uiState.lifetimeTotal.display { formatMoney(it, code, symbols[code]) },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -161,7 +162,11 @@ internal fun HeroSection(
         uiState.annualBudget?.let { budget ->
             if (budget.signum() > 0) {
                 Spacer(Modifier.height(8.dp))
-                val spentYtd = uiState.annualSpentYtd
+                val spentYtd = uiState.annualSpentYtd.amount
+                if (spentYtd == null) {
+                    Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
+                    return@let
+                }
                 val usage = io.github.submark.core.domain.budgetUsage(spentYtd, budget)
                 Box(
                     modifier = Modifier
@@ -186,7 +191,7 @@ internal fun HeroSection(
                 Text(
                     stringResource(
                         R.string.overview_budget_of,
-                        formatMoney(spentYtd, code, symbols[code]),
+                        uiState.annualSpentYtd.display { formatMoney(it, code, symbols[code]) },
                         formatMoney(budget, code, symbols[code]),
                     ) + " · ${usage.percent.toPlainString()}%",
                     style = MaterialTheme.typography.bodySmall,
@@ -445,7 +450,7 @@ internal fun MySubscriptionsSection(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        formatMoney(uiState.lifetimeTotal, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode]),
+                        uiState.lifetimeTotal.display { formatMoney(it, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode]) },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

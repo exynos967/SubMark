@@ -107,12 +107,14 @@ class CalendarViewModel @Inject constructor(
             combine(
                 subscriptions.observeAll(),
                 categories.observeAll(),
-                payments.observeBetween(from, to),
+                currencies.observeRatedPayments(
+                    payments.observeBetween(from, to), env.settings.money.defaultCurrencyCode, env.scenario.today, viewModelScope,
+                ),
                 combine(currencies.observeCurrencies(), currencies.observeConverter(), ::Pair),
                 shared.observeUserShares(),
-            ) { subs, cats, payList, (curList, converter), userShares ->
+            ) { subs, cats, rated, (curList, converter), userShares ->
                 latestUserShares = userShares
-                buildState(env, subs, cats, payList, curList, converter, userShares)
+                buildState(env, subs, cats, rated.records, rated.rates, curList, converter, userShares)
             }
         }
         .combine(markTargetFlow) { state, mark -> state.copy(markTarget = mark) }
@@ -137,11 +139,12 @@ class CalendarViewModel @Inject constructor(
         )
     }
 
-    private suspend fun buildState(
+    private fun buildState(
         env: Env,
         subs: List<Subscription>,
         cats: List<io.github.submark.core.model.Category>,
         payList: List<PaymentRecord>,
+        rates: ExpenseRates,
         curList: List<Currency>,
         converter: io.github.submark.core.domain.CurrencyConverter,
         userShares: Map<String, BigDecimal?>,
@@ -149,7 +152,6 @@ class CalendarViewModel @Inject constructor(
         val s = env.settings
         val scenario = env.scenario
         val includeChildren = s.subscriptions.showChildSubscriptions
-        val rates = ExpenseRates.load(payList, s.money.defaultCurrencyCode, currencies::historicalConverter)
         val byDate = OccurrenceProjector.project(
             paidAmount = rates::amount,
             subs = subs,
