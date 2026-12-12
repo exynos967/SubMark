@@ -65,7 +65,7 @@ fun SharePoster(
 ) {
     val accent = colorFromHex(category?.colorHex) ?: FallbackAccent
     val palette = posterPalette(style, accent)
-    val created = LocalDate.ofInstant(subscription.createdAt, ZoneId.systemDefault())
+    val created = subscription.createdAt.atZone(ZoneId.systemDefault()).toLocalDate()
 
     Box(
         modifier = modifier

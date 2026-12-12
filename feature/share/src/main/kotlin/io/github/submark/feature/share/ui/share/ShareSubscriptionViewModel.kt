@@ -25,7 +25,7 @@ import javax.inject.Inject
 
 data class ShareUiState(
     val loading: Boolean = true,
-    val today: LocalDate = LocalDate.EPOCH,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val notFound: Boolean = false,
     val subscription: Subscription? = null,
     val category: Category? = null,

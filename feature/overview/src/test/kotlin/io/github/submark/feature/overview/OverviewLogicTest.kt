@@ -24,7 +24,7 @@ class OverviewLogicTest {
     private val sub = Subscription(
         id = "s", name = "Player", kind = SubscriptionKind.LIFETIME, price = BigDecimal("100"),
         currencyCode = "USD", categoryId = "music", paymentMethodId = "p", isShared = true,
-        startDate = LocalDate.EPOCH, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
+        startDate = LocalDate.ofEpochDay(0), createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 
     @Test fun sharedPurchaseUsesOnlyOwnShareIncludingFreeAndUnknownShares() {

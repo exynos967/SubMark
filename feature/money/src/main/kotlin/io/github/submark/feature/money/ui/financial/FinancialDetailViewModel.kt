@@ -36,7 +36,7 @@ data class FinRange(val from: LocalDate, val to: LocalDate)
 
 data class FinancialDetailUiState(
     val loading: Boolean = true,
-    val today: LocalDate = LocalDate.EPOCH,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val period: FinPeriod = FinPeriod.MONTH,
     val filter: FinancialDetailFilter = FinancialDetailFilter.INCLUDE_LIFETIME,
     val customFrom: LocalDate = LocalDate.MIN,

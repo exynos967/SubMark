@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 
 class TodayFlowTest {
@@ -18,7 +17,7 @@ class TodayFlowTest {
         val clock = object : TimeProvider {
             override fun now() = start.plusMillis(testScheduler.currentTime)
             override fun zone() = ZoneId.of("America/New_York")
-            override fun today() = LocalDate.ofInstant(now(), zone())
+            override fun today() = now().atZone(zone()).toLocalDate()
         }
         val days = clock.todayFlow().take(3).toList()
         assertThat(days.map { it.dayOfMonth }).containsExactly(7, 8, 9).inOrder()

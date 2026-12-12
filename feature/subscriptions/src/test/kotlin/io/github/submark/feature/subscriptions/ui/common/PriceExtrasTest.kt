@@ -23,7 +23,7 @@ class PriceExtrasTest {
 
     @Test fun annualEstimateRespectsConversionSwitchAndUsesThePersonalShare() {
         val sub = Subscription(name = "Shared", price = 140.toBigDecimal(), currencyCode = "CNY",
-            billingCycle = BillingCycle.MONTHLY, categoryId = "c", startDate = LocalDate.EPOCH,
+            billingCycle = BillingCycle.MONTHLY, categoryId = "c", startDate = LocalDate.ofEpochDay(0),
             createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH)
         val annual = io.github.submark.core.domain.CostCalculator.annualOf(sub, 14.toBigDecimal())
         val visible = PriceExtras(settings, converter, emptyList())

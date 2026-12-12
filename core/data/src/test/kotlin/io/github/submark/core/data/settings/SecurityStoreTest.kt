@@ -28,7 +28,7 @@ class SecurityStoreTest {
         override fun now() = java.time.Instant.EPOCH
         override fun elapsedRealtimeMs() = 50_000L
         override fun zone() = java.time.ZoneOffset.UTC
-        override fun today() = java.time.LocalDate.EPOCH
+        override fun today() = java.time.LocalDate.ofEpochDay(0)
     }
 
     private suspend fun read(block: suspend (SettingsRepository) -> Unit) {

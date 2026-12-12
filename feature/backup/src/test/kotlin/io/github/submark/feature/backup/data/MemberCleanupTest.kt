@@ -11,7 +11,7 @@ class MemberCleanupTest {
 
     private fun member(id: String, subId: String, name: String, creator: Boolean = false, created: Long = 0) = SharedMember(
         id = id, subscriptionId = subId, name = name, isCreator = creator,
-        status = MemberStatus.ACTIVE, joinedAt = LocalDate.EPOCH,
+        status = MemberStatus.ACTIVE, joinedAt = LocalDate.ofEpochDay(0),
         createdAt = Instant.EPOCH.plusSeconds(created), updatedAt = Instant.EPOCH,
     )
 

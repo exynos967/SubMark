@@ -35,7 +35,7 @@ import javax.inject.Inject
 
 data class SubscriptionAnalyticsUiState(
     val loading: Boolean = true,
-    val today: LocalDate = LocalDate.EPOCH,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val unconvertedCount: Int = 0,
     val estimatedCount: Int = 0,
     val notFound: Boolean = false,

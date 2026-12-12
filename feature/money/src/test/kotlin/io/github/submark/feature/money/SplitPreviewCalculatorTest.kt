@@ -21,7 +21,7 @@ class SplitPreviewCalculatorTest {
     ) = SharedMember(
         id = id, subscriptionId = "s", name = name, status = status, isCreator = isCreator,
         ratioPercent = ratio, fixedAmount = fixed, paymentCurrencyCode = currency,
-        joinedAt = LocalDate.EPOCH, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
+        joinedAt = LocalDate.ofEpochDay(0), createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 
     private val total = BigDecimal("30.00")

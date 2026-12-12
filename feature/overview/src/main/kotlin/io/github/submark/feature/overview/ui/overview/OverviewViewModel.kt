@@ -64,7 +64,7 @@ data class OverviewUiState(
     // ---- Shared math ----
     val paidThisPeriod: BigDecimal = BigDecimal.ZERO,
     val scheduledThisPeriod: BigDecimal = BigDecimal.ZERO,
-    val today: LocalDate = LocalDate.EPOCH,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val unconvertedCount: Int = 0,
     val estimatedCount: Int = 0,
     val projectionRateMissing: Boolean = false,
@@ -264,7 +264,7 @@ class OverviewViewModel @Inject constructor(
         }
         val firstCreated = visible.minByOrNull { it.createdAt }?.createdAt
         val addedDays = if (firstCreated != null) {
-            ChronoUnit.DAYS.between(LocalDate.ofInstant(firstCreated, time.zone()), today)
+            ChronoUnit.DAYS.between(firstCreated.atZone(time.zone()).toLocalDate(), today)
         } else 0L
 
         return OverviewUiState(
