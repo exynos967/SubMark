@@ -8,6 +8,7 @@ android {
 
 dependencies {
     implementation(libs.zxing.core)
+    testImplementation(libs.robolectric)
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)

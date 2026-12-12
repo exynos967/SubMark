@@ -7,13 +7,18 @@ import io.github.submark.core.data.repository.CategoryRepository
 import io.github.submark.core.data.repository.PaymentMethodRepository
 import io.github.submark.core.data.repository.SubscriptionRepository
 import io.github.submark.core.data.service.PaymentService
-import io.github.submark.core.data.service.SharedService
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.submark.core.data.repository.SubscriptionItem
+import io.github.submark.core.model.Category
+import io.github.submark.core.ui.format.displayName
+import io.github.submark.core.ui.format.labelRes
 import io.github.submark.core.data.settings.SearchSettings
 import io.github.submark.core.data.settings.SettingsRepository
-import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.model.IconType
-import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
+import io.github.submark.core.model.PaymentMethod
+import io.github.submark.core.ui.format.presetNameRes
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -95,8 +100,36 @@ sealed interface SearchNavTarget {
     data class OpenCategory(val categoryId: String) : SearchNavTarget
 }
 
+private fun Category.matchesCategory(query: String, presetName: (Category) -> String?): Boolean =
+    name?.contains(query, ignoreCase = true) == true ||
+        systemKey?.name?.contains(query, ignoreCase = true) == true ||
+        presetName(this)?.contains(query, ignoreCase = true) == true
+
+internal fun PaymentMethod.searchNames(resolve: (Int) -> String): List<String> =
+    listOfNotNull(name, presetNameRes()?.let(resolve))
+
+internal fun SubscriptionItem.matchesMetadata(
+    query: String,
+    methods: Map<String, List<String>>,
+    presetName: (Category) -> String?,
+): Boolean = tags.any { it.name.contains(query, ignoreCase = true) } ||
+    methods[subscription.paymentMethodId]?.any { it.contains(query, ignoreCase = true) } == true ||
+    category?.matchesCategory(query, presetName) == true
+
+internal fun SubscriptionItem.matchesSearch(
+    query: String,
+    methods: Map<String, List<String>>,
+    presetName: (Category) -> String?,
+): Boolean = subscription.run {
+    name.contains(query, ignoreCase = true) || note?.contains(query, ignoreCase = true) == true ||
+        website?.contains(query, ignoreCase = true) == true || price.toString().contains(query) ||
+        currencyCode.equals(query, ignoreCase = true) || matchesMetadata(query, methods, presetName)
+}
+
 @HiltViewModel
 class GlobalSearchViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val paymentMethods: PaymentMethodRepository,
     private val subscriptions: SubscriptionRepository,
     private val categories: CategoryRepository,
     private val payments: PaymentService,
@@ -152,33 +185,28 @@ class GlobalSearchViewModel @Inject constructor(
 
     private fun runSearch(query: String, scope: SearchScope): Flow<List<SearchResult>> {
         val q = query.trim().lowercase()
+        val items = combine(subscriptions.observeItems(), paymentMethods.observeAll()) { list, methods ->
+            val names = methods.associate { it.id to it.searchNames(context::getString) }
+            list to names
+        }
         return when (scope) {
-            SearchScope.SUBSCRIPTIONS -> subscriptions.observeAll().map { toSubRows(q, it) }
-            SearchScope.PAYMENTS -> combine(
-                subscriptions.observeAll(),
-                payments.observeAll(),
-            ) { subs, pays -> toPaymentRows(q, subs, pays) }
+            SearchScope.SUBSCRIPTIONS -> items.map { (list, names) -> toSubRows(q, list, names) }
+            SearchScope.PAYMENTS -> combine(items, payments.observeAll()) { (list, names), pays ->
+                toPaymentRows(q, list, names, pays)
+            }
             SearchScope.CATEGORIES -> categories.observeAll().map { toCategoryRows(q, it) }
-            SearchScope.ALL -> combine(
-                subscriptions.observeAll(),
-                payments.observeAll(),
-                categories.observeAll(),
-            ) { subs, pays, cats ->
-                toSubRows(q, subs) + toPaymentRows(q, subs, pays) + toCategoryRows(q, cats)
+            SearchScope.ALL -> combine(items, payments.observeAll(), categories.observeAll()) { (list, names), pays, cats ->
+                toSubRows(q, list, names) + toPaymentRows(q, list, names, pays) + toCategoryRows(q, cats)
             }
         }
     }
 
-    private fun toSubRows(query: String, subs: List<Subscription>): List<SearchResult.SubscriptionRow> =
-        subs
-            .filter { sub ->
-                sub.kind != SubscriptionKind.WISHLIST &&
-                    (sub.name.lowercase().contains(query) ||
-                        sub.note?.lowercase()?.contains(query) == true ||
-                        sub.website?.lowercase()?.contains(query) == true ||
-                        sub.price.toString().contains(query) ||
-                        sub.currencyCode.lowercase() == query)
-            }
+    private fun presetName(category: Category): String? = category.systemKey?.let { context.getString(it.labelRes) }
+
+    private fun toSubRows(query: String, items: List<SubscriptionItem>, methods: Map<String, List<String>>): List<SearchResult.SubscriptionRow> =
+        items.filter { it.matchesSearch(query, methods, ::presetName) }
+            .map { it.subscription }
+            .filter { it.kind != SubscriptionKind.WISHLIST }
             .sortedWith(
                 compareByDescending<Subscription> { it.name.lowercase().startsWith(query) }
                     .thenBy { it.name.lowercase() }
@@ -193,12 +221,18 @@ class GlobalSearchViewModel @Inject constructor(
                 )
             }
 
-    private fun toPaymentRows(query: String, subs: List<Subscription>, pays: List<PaymentRecord>): List<SearchResult.PaymentRow> {
-        val subById = subs.associateBy { it.id }
+    private fun toPaymentRows(
+        query: String,
+        items: List<SubscriptionItem>,
+        methods: Map<String, List<String>>,
+        pays: List<PaymentRecord>,
+    ): List<SearchResult.PaymentRow> {
+        val subById = items.associate { it.id to it.subscription }
+        val matches = items.filter { it.matchesMetadata(query, methods, ::presetName) }.mapTo(mutableSetOf()) { it.id }
         return pays
             .filter { record ->
                 if (record.status != PaymentStatus.SUCCESS) return@filter false
-                record.amount.toString().contains(query) ||
+                record.subscriptionId in matches || record.amount.toString().contains(query) ||
                     record.note?.lowercase()?.contains(query) == true ||
                     record.paymentDate.toString().contains(query) ||
                     (subById[record.subscriptionId]?.name?.lowercase()?.contains(query) == true)
@@ -220,15 +254,11 @@ class GlobalSearchViewModel @Inject constructor(
     }
 
     private fun toCategoryRows(query: String, cats: List<io.github.submark.core.model.Category>): List<SearchResult.CategoryRow> =
-        cats
-            .filter { cat ->
-                (cat.name?.lowercase()?.contains(query) == true) ||
-                    (cat.systemKey?.name?.lowercase()?.contains(query) == true)
-            }
+        cats.filter { it.matchesCategory(query, ::presetName) }
             .map { cat ->
                 SearchResult.CategoryRow(
                     categoryId = cat.id,
-                    title = cat.name ?: (cat.systemKey?.name ?: "Category"),
+                    title = cat.displayName().asString(context),
                     subtitle = cat.systemKey?.name?.lowercase() ?: "Custom",
                     iconType = IconType.SYMBOL,
                     iconValue = cat.iconValue,

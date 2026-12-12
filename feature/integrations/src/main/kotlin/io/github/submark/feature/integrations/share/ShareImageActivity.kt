@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.share
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -36,7 +37,7 @@ class ShareImageActivity : Activity() {
                 ?: intent.data
                 ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         } else null
-        if (uri == null) {
+        if (uri?.scheme != "content" || intent.type?.startsWith("image/") != true) {
             finish()
             return
         }
@@ -46,23 +47,26 @@ class ShareImageActivity : Activity() {
             if (target != null) {
                 val launch = AppLaunchIntents.mainActivityIntent(
                     this@ShareImageActivity,
-                    aiImagePath = target.absolutePath,
+                    aiToken = target,
                 )
-                runCatching { startActivity(launch) }
+                catchingFailure { startActivity(launch) }
             }
             finish()
         }
     }
 
-    private suspend fun copyToCache(context: android.content.Context, uri: Uri): File? =
+    private suspend fun copyToCache(context: android.content.Context, uri: Uri): String? =
         withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+            val dir = catchingFailure { SharedImages.directory(context.cacheDir) }.getOrNull() ?: return@withContext null
             val file = File(dir, "${newId()}.jpg")
-            runCatching {
+            catchingFailure {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     file.outputStream().use { input.copyTo(it) }
-                } ?: return@runCatching null
-                file
+                } ?: return@catchingFailure null
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                SharedImages.register(context.cacheDir, file)
             }.onFailure { file.delete() }.getOrNull()
         }
 }

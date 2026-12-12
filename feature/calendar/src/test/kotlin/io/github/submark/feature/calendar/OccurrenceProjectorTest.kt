@@ -1,8 +1,10 @@
 package io.github.submark.feature.calendar
 
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.settings.TimelinePeriod
 import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.BillingCycle
+import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
@@ -13,7 +15,6 @@ import io.github.submark.feature.calendar.data.OccurrenceProjector
 import io.github.submark.feature.calendar.data.periodRange
 import io.github.submark.feature.calendar.data.periodSplit
 import io.github.submark.feature.calendar.data.timelineBuckets
-import io.github.submark.core.data.settings.TimelinePeriod
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.Instant
@@ -48,6 +49,30 @@ class OccurrenceProjectorTest {
         subscriptionId = subId, amount = amount, currencyCode = "USD", paymentDate = date,
         status = PaymentStatus.SUCCESS, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
+
+    @Test fun completedScheduleDoesNotReappearFromAnchor() {
+        assertThat(OccurrenceProjector.dueDates(sub(next = null), today, today.plusMonths(3))).isEmpty()
+    }
+
+    @Test fun missingHistoricalRateNeverFallsBackToScheduledPrice() {
+        val record = payment("s1", today, BigDecimal.TEN)
+        val rows = OccurrenceProjector.project(
+            listOf(sub(next = today)), listOf(record), today, today.plusMonths(1), "USD", converter,
+            paidAmount = { null },
+        )
+        assertThat(rows.getValue(today).single().amount).isNull()
+        assertThat(rows.getValue(today.plusMonths(1)).single().amount).isEqualTo(BigDecimal("9.99"))
+    }
+
+    @Test fun calendarUsesPaymentDayRateForActuals() {
+        val record = payment("s1", today, BigDecimal.TEN)
+        val historical = CurrencyConverter(mapOf("CNY" to BigDecimal("7")))
+        val rows = OccurrenceProjector.project(
+            listOf(sub(next = today)), listOf(record), today, today, "CNY", converter,
+            paidAmount = { historical.convert(it.amount, it.currencyCode, "CNY") },
+        )
+        assertThat(rows.getValue(today).single().amount).isEqualTo(BigDecimal("70"))
+    }
 
     // ---- Projection across a range ----
 
@@ -188,5 +213,29 @@ class OccurrenceProjectorTest {
         val buckets = timelineBuckets(byDate, today, TimelinePeriod.THREE_MONTHS)
         assertThat(buckets).isNotEmpty()
         assertThat(buckets.first().month).isEqualTo(java.time.YearMonth.from(today))
+    }
+
+    @Test fun onlyRegularPaymentSettlesSameDayDue() {
+        val s = sub(anchor = today, next = today)
+        val extras = listOf(PaymentKind.IN_APP_PURCHASE, PaymentKind.EXTENSION).map { payment(s.id, today).copy(kind = it) }
+        fun day(records: List<PaymentRecord>) = OccurrenceProjector.project(listOf(s), records, today, today, "USD", converter)
+            .getValue(today)
+        assertThat(day(extras)).hasSize(3)
+        assertThat(day(extras).count { it.scheduled && !it.paid }).isEqualTo(1)
+        assertThat(day(extras + payment(s.id, today)).all { it.paid }).isTrue()
+    }
+
+    @Test fun hiddenChildKeepsOnlyIndependentPaymentsAndMissingShareStaysUnknown() {
+        val child = sub(id = "child", parentId = "main", anchor = today, next = today)
+        val shared = sub(id = "other", anchor = today, next = today).copy(isShared = true)
+        val own = payment(child.id, today.minusDays(1))
+        val sync = own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        val rows = OccurrenceProjector.project(
+            listOf(child, shared), listOf(own, sync), today.minusDays(1), today, "USD", converter,
+            userShares = mapOf(shared.id to null), includeChildren = false,
+        )
+        assertThat(rows.getValue(own.paymentDate).single().payment).isEqualTo(own)
+        assertThat(rows.getValue(today).single().subscription).isEqualTo(shared)
+        assertThat(rows.getValue(today).single().amount).isNull()
     }
 }

@@ -242,7 +242,7 @@
     <string name="money_shared_warn_ratio">比例合计为 %1$s%%，应为 100%%。</string>
     <string name="money_shared_warn_excess">成员合计比价格多付 %1$s。</string>
     <string name="money_shared_warn_remaining">还有 %1$s 没人分摊。</string>
-    <string name="money_shared_warn_rate">部分固定金额无法换算，按 0 计算。</string>
+    <string name="money_shared_warn_rate">部分固定金额缺少汇率，补齐汇率后才能标记已付。</string>
     <string name="money_shared_description">说明</string>
     <string name="money_shared_description_hint">例如：和室友一起分摊</string>
     <string name="money_shared_description_saved">说明已保存</string>
@@ -450,6 +450,7 @@
     <string name="money_fin_notes_title">计算说明</string>
     <string name="money_fin_note_actual">基于实际成功的付款记录，不是理论推算。</string>
     <string name="money_fin_note_period">以自然月、自然季度、自然年为界。</string>
+    <string name="money_fin_note_estimated">部分付款缺少历史汇率，已按当前汇率估算。</string>
     <string name="money_fin_note_historical">每笔付款按当天汇率换算为默认货币。</string>
     <string name="money_fin_note_filter">当前启用了买断筛选。</string>
     <string name="money_fin_note_subscriptions">每笔付款只计一次，按月分组。</string>

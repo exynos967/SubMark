@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.panel
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +90,7 @@ fun PanelScreenRoute(
         onRefreshAll = viewModel::refreshAll,
         onAdd = { if (state.tab == ServicePanelTab.SERVICE) onAddService() else onAddBudget() },
         onRefreshBudget = viewModel::refreshBudget,
-        onRefreshService = { id -> viewModel.refreshService(id, manual = true) },
+        onRefreshService = viewModel::refreshService,
         onToggleBudget = viewModel::setBudgetEnabled,
         onToggleService = viewModel::setServiceEnabled,
         onEditBudget = onEditBudget,
@@ -279,7 +280,7 @@ private fun CardFooter(lastUpdated: Instant?, lastError: String?, nowEpochSecond
             )
         }
         lastError?.let { reason ->
-            val label = runCatching {
+            val label = catchingFailure {
                 io.github.submark.feature.integrations.panel.data.PanelErrorReason.valueOf(reason)
             }.getOrNull()?.let { r -> stringResource(r.messageRes()) } ?: reason
             Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -494,10 +495,13 @@ private fun BudgetCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    StatusChip(item.computation.status)
+                    if (!item.computation.missingRate) StatusChip(item.computation.status)
                 }
             }
-            IconButton(onClick = { onRefresh(config.id) }, enabled = !item.refreshing) {
+            if (item.refreshCooldownSeconds > 0) {
+                Text(stringResource(R.string.panel_refresh_wait, item.refreshCooldownSeconds))
+            }
+            IconButton(onClick = { onRefresh(config.id) }, enabled = !item.refreshing && item.refreshCooldownSeconds == 0) {
                 Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.panel_refresh))
             }
             TextButton(onClick = { onEdit(config.id) }) { Text(stringResource(R.string.panel_edit)) }
@@ -534,6 +538,12 @@ private fun BudgetCard(
 private fun BudgetFooter(snapshot: BudgetSnapshot, item: BudgetItem) {
     val currency = item.config.currencyCode
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (item.computation.missingRate) {
+            Text(stringResource(R.string.panel_rate_missing, snapshot.currencyCode, currency))
+        }
+        item.computation.monthlySpent?.let {
+            Text(stringResource(R.string.panel_month_spent, formatBudgetAmount(it, currency)))
+        }
         item.computation.usagePercent?.let {
             Text(
                 stringResource(R.string.panel_budget_usage_percent, it),

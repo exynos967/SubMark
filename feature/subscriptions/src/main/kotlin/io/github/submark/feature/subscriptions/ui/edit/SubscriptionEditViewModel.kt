@@ -1,5 +1,6 @@
 package io.github.submark.feature.subscriptions.ui.edit
 
+import io.github.submark.core.data.service.canManageSharing
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,6 +38,7 @@ import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.subscriptions.R
 import io.github.submark.feature.subscriptions.data.PhotoStorage
 import io.github.submark.feature.subscriptions.ui.common.toUiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -73,7 +75,20 @@ data class FormSession(
     val saving: Boolean = false,
     val duplicateOf: Subscription? = null,
     val pendingPhotos: List<String> = emptyList(),
-)
+    val removedPhotos: Map<String, String> = emptyMap(),
+    val importing: Boolean = false,
+) {
+    val dirty: Boolean get() = form != null && (form != initial || pendingPhotos.isNotEmpty() || removedPhotos.isNotEmpty())
+
+    fun visiblePhotos(stored: List<FormPhoto>): List<FormPhoto> =
+        stored.filterNot { it.id in removedPhotos } + pendingPhotos.map { FormPhoto(null, it) }
+}
+
+internal fun MutableStateFlow<FormSession>.beginSave(): FormSession? {
+    val current = value
+    if (current.form == null || current.saving || current.importing) return null
+    return current.takeIf { compareAndSet(current, current.copy(saving = true, duplicateOf = null)) }
+}
 
 data class EditOptions(
     val addForm: AddFormSettings = AddFormSettings(),
@@ -90,6 +105,7 @@ data class EditOptions(
 
 data class SubscriptionEditUiState(
     val isEdit: Boolean,
+    val sharingId: String? = null,
     val loading: Boolean = true,
     val notFound: Boolean = false,
     val today: LocalDate = LocalDate.MIN,
@@ -99,6 +115,7 @@ data class SubscriptionEditUiState(
     val fields: List<CustomFieldWithOptions> = emptyList(),
     val photos: List<FormPhoto> = emptyList(),
     val startDateLocked: Boolean = false,
+    val canChangeKind: Boolean = true,
     val walletProblem: DataError? = null,
     val problems: List<FormProblem> = emptyList(),
     val showErrors: Boolean = false,
@@ -184,11 +201,16 @@ class SubscriptionEditViewModel @Inject constructor(
         options,
         combine(storedPhotos, startLocked, ::Pair),
         walletProblem,
-    ) { s, opts, (stored, locked), walletProblem ->
+        editId?.let(subscriptions::observe) ?: flowOf(null),
+    ) { s, opts, (stored, locked), walletProblem, current ->
         val form = s.form
         val fields = form?.let { SubscriptionFormLogic.applicableFields(opts.allFields, it.categoryId) }.orEmpty()
         SubscriptionEditUiState(
             isEdit = isEdit,
+            sharingId = current?.takeIf {
+                it.canManageSharing() && opts.addForm.showSharing(it.isShared) &&
+                    (it.isShared || form?.kind != FormKind.WISHLIST)
+            }?.id,
             loading = !s.loaded,
             notFound = s.notFound,
             today = time.today(),
@@ -196,14 +218,15 @@ class SubscriptionEditViewModel @Inject constructor(
             form = form,
             options = opts,
             fields = fields,
-            photos = stored + s.pendingPhotos.map { FormPhoto(null, it) },
+            canChangeKind = SubscriptionFormLogic.canChangeKind(s.base),
+            photos = s.visiblePhotos(stored),
             startDateLocked = locked,
             walletProblem = walletProblem,
             problems = form?.let { SubscriptionFormLogic.validate(it, opts.allFields, isEdit) }.orEmpty(),
             showErrors = s.showErrors,
-            saving = s.saving,
+            saving = s.saving || s.importing,
             duplicateOf = s.duplicateOf,
-            dirty = form != null && (form != s.initial || s.pendingPhotos.isNotEmpty()),
+            dirty = s.dirty,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionEditUiState(isEdit = isEdit, today = time.today()))
 
@@ -259,13 +282,13 @@ class SubscriptionEditViewModel @Inject constructor(
     }
 
     fun update(transform: (SubscriptionForm) -> SubscriptionForm) {
-        session.update { s -> s.form?.let { s.copy(form = transform(it)) } ?: s }
+        session.update { s -> if (s.saving) s else s.form?.let { s.copy(form = transform(it)) } ?: s }
     }
 
     fun setStartDate(date: LocalDate) {
         val form = session.value.form ?: return
         val (updated, adjusted) = SubscriptionFormLogic.withStartDate(form, date)
-        session.update { it.copy(form = updated) }
+        update { updated }
         if (adjusted) snackbarChannel.trySend(SnackbarMessage(UiText.res(R.string.subscriptions_edit_end_adjusted)))
     }
 
@@ -274,6 +297,7 @@ class SubscriptionEditViewModel @Inject constructor(
     fun clearIcon() = update { it.copy(iconType = null, iconValue = null) }
 
     fun setKind(kind: FormKind) = update { f ->
+        if (!SubscriptionFormLogic.canChangeKind(session.value.base)) return@update f
         val children = if (kind == FormKind.BUNDLE && f.children.isEmpty()) listOf(SubscriptionFormLogic.newChild(f)) else f.children
         f.copy(kind = kind, children = children, isActive = if (kind == FormKind.WISHLIST) false else if (f.kind == FormKind.WISHLIST) true else f.isActive)
     }
@@ -308,73 +332,92 @@ class SubscriptionEditViewModel @Inject constructor(
     }
 
     fun addPhoto(uri: android.net.Uri) {
+        val s = session.value
+        if (s.saving || s.importing || !session.compareAndSet(s, s.copy(importing = true))) return
         viewModelScope.launch {
-            val fileName = photoStorage.import(uri)
-            if (fileName == null) {
-                snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_photo_failed)))
-                return@launch
-            }
-            if (editId != null) {
-                extras.addPhoto(editId, fileName).onFailureMessage { photoStorage.delete(listOf(fileName)) }
-            } else {
-                session.update { it.copy(pendingPhotos = it.pendingPhotos + fileName) }
+            try {
+                val name = photoStorage.import(uri)
+                if (name == null) snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_photo_failed)))
+                else session.update { it.copy(pendingPhotos = it.pendingPhotos + name) }
+            } finally {
+                session.update { it.copy(importing = false) }
             }
         }
     }
 
     fun removePhoto(photo: FormPhoto) {
-        viewModelScope.launch {
-            if (photo.id != null && editId != null) {
-                val stored = extras.observePhotos(editId).first().firstOrNull { it.id == photo.id } ?: return@launch
-                extras.deletePhoto(stored).onFailureMessage { }
-                if (extras.observePhotos(editId).first().none { it.id == photo.id }) photoStorage.delete(listOf(photo.fileName))
-            } else {
-                session.update { it.copy(pendingPhotos = it.pendingPhotos - photo.fileName) }
-                photoStorage.delete(listOf(photo.fileName))
-            }
+        if (session.value.saving) return
+        if (photo.id != null) {
+            session.update { it.copy(removedPhotos = it.removedPhotos + (photo.id to photo.fileName)) }
+        } else {
+            session.update { it.copy(pendingPhotos = it.pendingPhotos - photo.fileName) }
+            viewModelScope.launch { photoStorage.discard(listOf(photo.fileName)) }
         }
     }
 
     fun showErrors() = session.update { it.copy(showErrors = true) }
 
     fun save(allowDuplicate: Boolean = false) {
-        val s = session.value
-        val form = s.form ?: return
-        if (s.saving) return
+        val s = session.beginSave() ?: return
+        val form = requireNotNull(s.form)
         viewModelScope.launch {
-            val fields = customFields.observeFields().first()
-            val problems = SubscriptionFormLogic.validate(form, fields, isEdit)
-            if (problems.isNotEmpty()) {
-                session.update { it.copy(showErrors = true, duplicateOf = null) }
-                snackbarChannel.send(SnackbarMessage(problems.first().toUiText()))
-                return@launch
+            try {
+                saveLocked(s, form, allowDuplicate)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                session.update { it.copy(saving = false) }
+                snackbarChannel.send(SnackbarMessage(DataError.Storage(e.message).toUiText()))
             }
-            session.update { it.copy(saving = true, duplicateOf = null) }
-            val draft = SubscriptionFormLogic.buildDraft(form, s.base, fields, time.today(), time.now(), allowDuplicate)
-            val result: DataResult<String> = if (isEdit) {
-                when (val r = service.update(draft)) {
-                    is DataResult.Success -> DataResult.Success(draft.subscription.id)
-                    is DataResult.Failure -> r
-                }
-            } else {
-                service.create(draft)
+        }
+    }
+
+    private suspend fun saveLocked(s: FormSession, form: SubscriptionForm, allowDuplicate: Boolean) {
+        val fields = customFields.observeFields().first()
+        val problems = SubscriptionFormLogic.validate(form, fields, isEdit)
+        if (problems.isNotEmpty()) {
+            session.update { it.copy(saving = false, showErrors = true, duplicateOf = null) }
+            snackbarChannel.send(SnackbarMessage(problems.first().toUiText()))
+            return
+        }
+        if (s.pendingPhotos.isNotEmpty() && !photoStorage.ready(s.pendingPhotos)) {
+            session.update { it.copy(saving = false) }
+            snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_photo_failed)))
+            return
+        }
+        val draft = SubscriptionFormLogic.buildDraft(form, s.base, fields, time.today(), time.now(), allowDuplicate)
+            .copy(addedPhotos = s.pendingPhotos, removedPhotoIds = s.removedPhotos.keys)
+        val result: DataResult<String> = if (isEdit) {
+            when (val r = service.update(draft)) {
+                is DataResult.Success -> DataResult.Success(draft.subscription.id)
+                is DataResult.Failure -> r
             }
-            when (result) {
-                is DataResult.Success -> {
-                    if (!isEdit) {
-                        session.value.pendingPhotos.forEach { extras.addPhoto(result.value, it) }
+        } else {
+            service.create(draft)
+        }
+        when (result) {
+            is DataResult.Success -> {
+                session.update { it.copy(pendingPhotos = emptyList(), removedPhotos = emptyMap(), initial = it.form) }
+                if (s.pendingPhotos.isNotEmpty() || s.removedPhotos.isNotEmpty()) {
+                    try {
+                        if (s.pendingPhotos.isNotEmpty()) photoStorage.finish(s.pendingPhotos)
+                        if (s.removedPhotos.isNotEmpty()) photoStorage.delete(s.removedPhotos.values)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The edit is already committed; a cleanup failure must not allow resubmission.
+                        snackbarChannel.trySend(SnackbarMessage(DataError.Storage(e.message).toUiText()))
                     }
-                    session.update { it.copy(saving = false, pendingPhotos = emptyList(), initial = it.form) }
-                    eventChannel.send(EditEvent.Close)
                 }
-                is DataResult.Failure -> {
-                    val error = result.error
-                    if (error is DataError.DuplicateAppStoreId) {
-                        session.update { it.copy(saving = false, duplicateOf = error.existing) }
-                    } else {
-                        session.update { it.copy(saving = false) }
-                        snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_save_failed, error.toUiText())))
-                    }
+                eventChannel.send(EditEvent.Close)
+            }
+            is DataResult.Failure -> {
+                val error = result.error
+                if (error is DataError.DuplicateAppStoreId) {
+                    session.update { it.copy(saving = false, duplicateOf = error.existing) }
+                } else {
+                    session.update { it.copy(saving = false) }
+                    snackbarChannel.send(SnackbarMessage(UiText.res(R.string.subscriptions_edit_save_failed, error.toUiText())))
                 }
             }
         }
@@ -384,18 +427,19 @@ class SubscriptionEditViewModel @Inject constructor(
 
     /** Leaves without saving: removes photo files that were never attached. */
     fun discard() {
+        if (session.value.saving || session.value.importing) return
         val pending = session.value.pendingPhotos
-        session.update { it.copy(pendingPhotos = emptyList(), initial = it.form) }
+        session.update { it.copy(saving = true, pendingPhotos = emptyList(), removedPhotos = emptyMap(), initial = it.form) }
         viewModelScope.launch {
-            if (pending.isNotEmpty()) photoStorage.delete(pending)
-            eventChannel.send(EditEvent.Close)
-        }
-    }
-
-    private suspend fun <T> DataResult<T>.onFailureMessage(cleanup: suspend () -> Unit) {
-        if (this is DataResult.Failure) {
-            cleanup()
-            snackbarChannel.send(SnackbarMessage(error.toUiText()))
+            try {
+                if (pending.isNotEmpty()) photoStorage.discard(pending)
+                eventChannel.send(EditEvent.Close)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                session.update { it.copy(saving = false, pendingPhotos = pending) }
+                snackbarChannel.send(SnackbarMessage(DataError.Storage(e.message).toUiText()))
+            }
         }
     }
 

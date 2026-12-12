@@ -7,7 +7,12 @@ import java.math.MathContext
  * Converts through USD: rates are units of each currency per 1 USD.
  * Returns null when a rate is missing so callers can show "rate unavailable" instead of wrong numbers.
  */
-class CurrencyConverter(private val usdRates: Map<String, BigDecimal>) {
+class CurrencyConverter(
+    private val usdRates: Map<String, BigDecimal>,
+    private val fallbackCodes: Set<String> = emptySet(),
+) {
+    fun usesFallback(from: String, to: String): Boolean = from != to && (from in fallbackCodes || to in fallbackCodes)
+
 
     fun rate(code: String): BigDecimal? = if (code == USD) BigDecimal.ONE else usdRates[code]?.takeIf { it.signum() > 0 }
 

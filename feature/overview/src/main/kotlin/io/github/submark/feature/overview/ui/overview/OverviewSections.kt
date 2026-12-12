@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.submark.core.data.settings.SummaryPeriod
 import io.github.submark.core.model.WalletKind
+import io.github.submark.core.ui.component.display
 import io.github.submark.core.ui.component.formatMoney
 import io.github.submark.core.ui.format.DateLabels
 import io.github.submark.core.ui.icon.SubscriptionIcon
@@ -116,13 +117,14 @@ internal fun HeroSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    formatMoney(projected, code, symbols[code]),
+                    if (uiState.projectionRateMissing) stringResource(io.github.submark.core.ui.R.string.ui_rate_missing)
+                    else formatMoney(projected, code, symbols[code]),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
             // Split note
-            Text(
+            if (!uiState.projectionRateMissing) Text(
                 stringResource(
                     R.string.overview_hero_split,
                     formatMoney(paid, code, symbols[code]),
@@ -148,7 +150,7 @@ internal fun HeroSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    formatMoney(uiState.lifetimeTotal, code, symbols[code]),
+                    uiState.lifetimeTotal.display { formatMoney(it, code, symbols[code]) },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -156,11 +158,16 @@ internal fun HeroSection(
         }
 
         // Annual budget gauge
+        if (uiState.budgetRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
         uiState.annualBudget?.let { budget ->
             if (budget.signum() > 0) {
                 Spacer(Modifier.height(8.dp))
-                val spentYtd = uiState.annualSpentYtd
-                val percent = uiState.budgetUsagePercent ?: 0
+                val spentYtd = uiState.annualSpentYtd.amount
+                if (spentYtd == null) {
+                    Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
+                    return@let
+                }
+                val usage = io.github.submark.core.domain.budgetUsage(spentYtd, budget)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -170,12 +177,12 @@ internal fun HeroSection(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(fraction = (percent / 100f).coerceIn(0f, 1f))
+                            .fillMaxWidth(fraction = usage.progress)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(4.dp))
                             .background(
-                                if (percent > 90) MaterialTheme.colorScheme.error
-                                else if (percent > 70) MaterialTheme.colorScheme.tertiary
+                                if (usage.progress > 0.9f) MaterialTheme.colorScheme.error
+                                else if (usage.progress > 0.7f) MaterialTheme.colorScheme.tertiary
                                 else SubMarkTheme.extendedColors.success,
                             ),
                     )
@@ -184,9 +191,9 @@ internal fun HeroSection(
                 Text(
                     stringResource(
                         R.string.overview_budget_of,
-                        formatMoney(spentYtd, code, symbols[code]),
+                        uiState.annualSpentYtd.display { formatMoney(it, code, symbols[code]) },
                         formatMoney(budget, code, symbols[code]),
-                    ),
+                    ) + " · ${usage.percent.toPlainString()}%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -221,7 +228,7 @@ internal fun ComingUpSection(
     modifier: Modifier = Modifier,
 ) {
     val comingUp = uiState.comingUp
-    val today = java.time.LocalDate.now()
+    val today = uiState.today
     SectionCard(title = stringResource(R.string.overview_coming_up), modifier = modifier) {
         if (comingUp.isEmpty()) {
             Text(
@@ -231,13 +238,13 @@ internal fun ComingUpSection(
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         } else {
-            comingUp.take(7).forEach { occ ->
+            comingUp.forEach { occ ->
                 OccurrenceRow(
                     occ = occ,
                     today = today,
                     defaultCurrencyCode = uiState.defaultCurrencyCode,
                     symbols = uiState.currencySymbols,
-                    onMarkPaid = { onMarkPaid(occ) },
+                    onMarkPaid = if (occ.canMarkPaid) ({ onMarkPaid(occ) }) else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 HorizontalDivider()
@@ -263,7 +270,7 @@ internal fun RecentPaymentsSection(
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         } else {
-            recent.take(5).forEach { occ ->
+            recent.forEach { occ ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -294,7 +301,7 @@ internal fun RecentPaymentsSection(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
-                    }
+                    } ?: Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
                 }
                 HorizontalDivider()
             }
@@ -443,7 +450,7 @@ internal fun MySubscriptionsSection(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        formatMoney(uiState.lifetimeTotal, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode]),
+                        uiState.lifetimeTotal.display { formatMoney(it, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode]) },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

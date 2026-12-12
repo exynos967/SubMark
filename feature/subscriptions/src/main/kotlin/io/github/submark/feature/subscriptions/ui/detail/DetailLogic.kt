@@ -7,7 +7,7 @@ import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentSource
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -51,11 +51,7 @@ object DetailLogic {
 
     fun canExtend(sub: Subscription): Boolean = sub.isSingleCycle && sub.endDate != null && sub.kind != SubscriptionKind.LIFETIME
 
-    fun isTrialEnded(sub: Subscription, today: LocalDate): Boolean {
-        if (sub.renewalType != RenewalType.TRIAL || sub.kind == SubscriptionKind.WISHLIST) return false
-        val end = BillingCalculator.trialEndDate(sub) ?: return false
-        return end <= today
-    }
+    fun isTrialEnded(sub: Subscription, today: LocalDate): Boolean = BillingCalculator.resolvableTrialEnd(sub, today) != null
 
     /** Trial days left (0 on the last day), null when not in a running trial. */
     fun trialDaysLeft(sub: Subscription, today: LocalDate): Long? {
@@ -90,7 +86,7 @@ object DetailLogic {
     fun historicalTotal(records: List<PaymentRecord>, currencyCode: String, converter: CurrencyConverter?): MoneyTotal {
         var total = BigDecimal.ZERO
         var missing = false
-        records.filter { it.status == PaymentStatus.SUCCESS }.forEach { record ->
+        records.filter { it.isExpense }.forEach { record ->
             val value = if (record.currencyCode == currencyCode) record.amount else converter?.convert(record.amount, record.currencyCode, currencyCode)
             if (value == null) missing = true else total += value
         }
@@ -122,6 +118,9 @@ object DetailLogic {
 
     /** Next date the service will set when a paused subscription is activated (no backfill of missed cycles). */
     fun nextDateAfterActivation(sub: Subscription, today: LocalDate): LocalDate? {
+        if (sub.isSingleCycle && (sub.endDate ?: LocalDate.MIN) < today) {
+            return BillingCalculator.restartSingleCycle(sub, today)?.nextPaymentDate
+        }
         val next = sub.nextPaymentDate ?: return null
         val cycle = BillingCalculator.cycleLength(sub) ?: return next
         val anchor = sub.cycleAnchorDate ?: return next

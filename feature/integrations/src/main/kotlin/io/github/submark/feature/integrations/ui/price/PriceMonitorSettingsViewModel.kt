@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.ui.price
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,6 +38,7 @@ data class PriceMonitorSettingsUiState(
 
 @HiltViewModel
 class PriceMonitorSettingsViewModel @Inject constructor(
+    private val notifications: PrivateNotifications,
     @ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
     private val monitorDao: PriceMonitorDao,
@@ -109,7 +111,6 @@ class PriceMonitorSettingsViewModel @Inject constructor(
     }
 
     fun runNow() {
-        PriceCheckWorker.schedule(context, true, state.value.intervalHours)
         androidx.work.OneTimeWorkRequestBuilder<PriceCheckWorker>()
             .setConstraints(
                 androidx.work.Constraints.Builder()
@@ -117,22 +118,29 @@ class PriceMonitorSettingsViewModel @Inject constructor(
                     .build(),
             )
             .build()
-            .also { androidx.work.WorkManager.getInstance(context).enqueue(it) }
+            .also {
+                androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                    PriceCheckWorker.IMMEDIATE, androidx.work.ExistingWorkPolicy.KEEP, it,
+                )
+            }
         viewModelScope.launch {
             messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_price_run_scheduled)))
         }
     }
 
     fun sendTestNotification() {
-        PriceCheckWorker.notifyDrop(
-            context,
-            appName = "Example App",
-            region = state.value.storeRegion,
-            dropPercent = state.value.thresholdPercent.toDouble(),
-            price = java.math.BigDecimal("4.99"),
-            currency = "USD",
-            was = java.math.BigDecimal("9.99"),
-        )
+        viewModelScope.launch {
+            PriceCheckWorker.notifyDrop(
+                notifications,
+                context,
+                appName = "Example App",
+                region = state.value.storeRegion,
+                dropPercent = state.value.thresholdPercent.toDouble(),
+                price = java.math.BigDecimal("4.99"),
+                currency = "USD",
+                was = java.math.BigDecimal("9.99"),
+            )
+        }
         if (!PriceCheckWorker.hasNotificationPermission(context)) {
             refreshNotificationState()
             viewModelScope.launch {

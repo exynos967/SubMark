@@ -7,11 +7,14 @@ import io.github.submark.core.data.backup.ExportService
 import io.github.submark.core.data.change.ChangeNotifier
 import io.github.submark.core.data.change.SubscriptionChangeListener
 import io.github.submark.core.data.currency.CurrencyRepository
+import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.data.network.AppInfo
 import io.github.submark.core.data.repository.CustomFieldRepository
+import io.github.submark.core.data.repository.SubscriptionExtrasRepository
 import io.github.submark.core.data.repository.TagRepository
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.TransactionRunner
+import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.data.seed.DataSeeder
 import io.github.submark.core.data.seed.SystemCategories
 import io.github.submark.core.data.service.PaymentService
@@ -60,6 +63,22 @@ class RecordingListener : SubscriptionChangeListener {
     }
 }
 
+class FakeSecrets : SecretStore {
+    val values = mutableMapOf<String, String>()
+    var removeFailure: Exception? = null
+    var clearFailure: Exception? = null
+    override suspend fun get(key: String) = values[key]
+    override suspend fun put(key: String, value: String) { values[key] = value }
+    override suspend fun remove(key: String) {
+        removeFailure?.let { throw it }
+        values.remove(key)
+    }
+    override suspend fun clear() {
+        clearFailure?.let { throw it }
+        values.clear()
+    }
+}
+
 /** Wires the data layer by hand over an in-memory database. */
 class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -74,21 +93,25 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
         db.currencyDao(), db.subscriptionDao(), db.paymentDao(), db.walletDao(), settings, emptyList(), time, tx,
     )
     private val ledger = WalletLedger(db.walletDao(), currencies, time)
+    val extras = SubscriptionExtrasRepository(db.subscriptionExtrasDao(), tx, notifier, time)
     val tags = TagRepository(db.tagDao(), tx, notifier, time)
     val customFields = CustomFieldRepository(db.customFieldDao(), tx, time)
     val wallets = WalletService(db.walletDao(), db.subscriptionDao(), ledger, currencies, tx, notifier, time)
-    val shared = SharedService(db.sharedDao(), db.subscriptionDao(), tx, notifier, time)
+    val shared = SharedService(db.sharedDao(), db.subscriptionDao(), tx, notifier, time, currencies)
     val payments = PaymentService(db.paymentDao(), db.subscriptionDao(), db.walletDao(), ledger, tx, notifier, time)
-    val subscriptions = SubscriptionService(
-        db.subscriptionDao(), db.paymentDao(), db.walletDao(), db.subscriptionExtrasDao(), tags, customFields,
+    val subscriptions = subscriptionService(db.subscriptionDao())
+
+    fun subscriptionService(dao: SubscriptionDao) = SubscriptionService(
+        dao, db.paymentDao(), db.walletDao(), db.priceMonitorDao(), db.subscriptionExtrasDao(), tags, customFields,
         payments, shared, settings, tx, notifier, time,
     )
     val seeder = DataSeeder(db.categoryDao(), db.paymentMethodDao(), db.currencyDao(), settings)
+    val secrets = FakeSecrets()
     val export = ExportService(
         db.categoryDao(), db.tagDao(), db.customFieldDao(), db.paymentMethodDao(), db.currencyDao(), db.walletDao(),
         db.subscriptionDao(), db.subscriptionExtrasDao(), db.paymentDao(), db.sharedDao(),
         db.priceMonitorDao(), db.popularRepositoryDao(), db.iconRepositoryDao(), db.apiBudgetDao(), db.serviceConnectionDao(),
-        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time,
+        seeder, AppInfo(context), Json { ignoreUnknownKeys = true; encodeDefaults = true }, tx, notifier, time, secrets, context,
     )
 
     fun close() = db.close()

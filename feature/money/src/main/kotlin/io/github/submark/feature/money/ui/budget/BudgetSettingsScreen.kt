@@ -85,7 +85,7 @@ class BudgetSettingsViewModel @Inject constructor(
     val uiState: StateFlow<BudgetSettingsUiState> = combine(
         settings.settings, envSource.observe(), local,
     ) { s, env, l ->
-        val saved = s.money.annualBudget
+        val saved = s.money.budgetInDefault(env.converter)?.setScale(2, java.math.RoundingMode.HALF_UP)
         val savedText = saved?.stripTrailingZeros()?.toPlainString().orEmpty()
         val text = l?.text ?: savedText
         val amount = MoneyInput.parse(text)
@@ -97,6 +97,7 @@ class BudgetSettingsViewModel @Inject constructor(
             saving = l?.saving == true,
             error = when {
                 l?.error != null -> l.error
+                l?.text == null && s.money.annualBudget != null && saved == null -> UiText.res(R.string.money_rate_unavailable_short)
                 text.isBlank() -> null
                 amount == null -> UiText.res(R.string.money_budget_invalid)
                 amount < MIN_BUDGET -> UiText.res(R.string.money_budget_too_low, MIN_BUDGET.toPlainString())
@@ -122,7 +123,7 @@ class BudgetSettingsViewModel @Inject constructor(
         val value = if (state.amountText.isBlank()) null else MoneyInput.parse(state.amountText)
         local.value = (local.value ?: Local(null)).copy(saving = true)
         viewModelScope.launch {
-            settings.update { it.copy(money = it.money.copy(annualBudget = value)) }
+            settings.update { it.copy(money = it.money.copy(annualBudget = value, budgetCurrencyCode = value?.let { state.env.defaultCode })) }
             local.value = Local(null)
             messages.send(SnackbarMessage(UiText.res(R.string.money_budget_saved)))
         }

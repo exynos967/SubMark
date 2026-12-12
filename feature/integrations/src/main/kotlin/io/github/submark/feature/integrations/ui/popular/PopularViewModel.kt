@@ -48,6 +48,11 @@ data class PopularUiState(
     val loadError: UiText? = null,
     val detail: CatalogEntry? = null,
 ) {
+    fun showingBundles(show: Boolean) = if (show) this else copy(
+        entries = entries.filterNot { it.isBundle },
+        detail = detail?.takeUnless { it.isBundle },
+    )
+
     val filtered: List<CatalogEntry>
         get() {
             val q = query.trim().lowercase()
@@ -86,7 +91,7 @@ class PopularViewModel @Inject constructor(
 
     val state: StateFlow<PopularUiState> =
         combine(local, settings.settings) { l, s ->
-            l.copy(scope = s.integrations.popularRegionScope, sort = s.integrations.popularSort)
+            l.showingBundles(s.addForm.showPopularBundles).copy(scope = s.integrations.popularRegionScope, sort = s.integrations.popularSort)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PopularUiState())
 
     private val messagesCh = Channel<SnackbarMessage>(Channel.BUFFERED)
@@ -127,6 +132,8 @@ class PopularViewModel @Inject constructor(
                         SnackbarMessage(UiText.plural(R.plurals.integrations_popular_failed_repos, loaded.failures)),
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 local.update {
                     it.copy(

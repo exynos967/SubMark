@@ -12,17 +12,17 @@ import android.content.Intent
 object AppLaunchIntents {
     const val MAIN_ACTIVITY_CLASS = "io.github.submark.MainActivity"
     const val EXTRA_SUBSCRIPTION_ID = "submark.subscriptionId"
-    const val EXTRA_AI_IMAGE_PATH = "submark.aiImagePath"
+    const val EXTRA_AI_TOKEN = "submark.aiToken"
 
     fun mainActivityIntent(
         context: Context,
         subscriptionId: String? = null,
-        aiImagePath: String? = null,
+        aiToken: String? = null,
     ): Intent = Intent().apply {
         setClassName(context.packageName, MAIN_ACTIVITY_CLASS)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (!subscriptionId.isNullOrEmpty()) putExtra(EXTRA_SUBSCRIPTION_ID, subscriptionId)
-        if (!aiImagePath.isNullOrEmpty()) putExtra(EXTRA_AI_IMAGE_PATH, aiImagePath)
+        if (!aiToken.isNullOrEmpty()) putExtra(EXTRA_AI_TOKEN, aiToken)
     }
 
     fun mainActivityPendingIntent(
@@ -32,7 +32,9 @@ object AppLaunchIntents {
     ): PendingIntent = PendingIntent.getActivity(
         context,
         requestCode,
-        mainActivityIntent(context, subscriptionId = subscriptionId),
+        mainActivityIntent(context, subscriptionId = subscriptionId).apply {
+            subscriptionId?.let { addCategory("submark.subscription.$it") }
+        },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 }

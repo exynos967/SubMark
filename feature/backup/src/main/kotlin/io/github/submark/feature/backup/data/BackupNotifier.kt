@@ -1,10 +1,10 @@
 package io.github.submark.feature.backup.data
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -22,7 +22,10 @@ import javax.inject.Singleton
  * with the notifications feature when it ships). Creates the channel if absent.
  */
 @Singleton
-class BackupNotifier @Inject constructor(@ApplicationContext private val context: Context) {
+class BackupNotifier @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val notifications: PrivateNotifications,
+) {
 
     fun ensureChannel() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -35,7 +38,7 @@ class BackupNotifier @Inject constructor(@ApplicationContext private val context
     }
 
     @SuppressLint("MissingPermission")
-    fun notifyFailure(profile: BackupProfile, error: String) {
+    suspend fun notifyFailure(profile: BackupProfile, error: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -48,7 +51,7 @@ class BackupNotifier @Inject constructor(@ApplicationContext private val context
             .setContentIntent(AppLaunchIntents.mainActivityPendingIntent(context, profile.id.hashCode()))
             .setAutoCancel(true)
             .build()
-        NotificationManagerCompat.from(context).notify(profile.id.hashCode(), notification)
+        notifications.post(profile.id.hashCode(), notification)
     }
 
     companion object {

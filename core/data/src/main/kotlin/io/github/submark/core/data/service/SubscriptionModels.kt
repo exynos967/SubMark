@@ -22,6 +22,8 @@ data class SubscriptionDraft(
     val children: List<SubscriptionDraft> = emptyList(),
     /** Skip the duplicate App Store id check ("Add anyway"). */
     val allowDuplicateAppStoreId: Boolean = false,
+    val addedPhotos: List<String> = emptyList(),
+    val removedPhotoIds: Set<String> = emptySet(),
 )
 
 data class MarkPaidOutcome(

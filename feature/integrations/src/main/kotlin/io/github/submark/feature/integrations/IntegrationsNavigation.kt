@@ -3,7 +3,6 @@ package io.github.submark.feature.integrations
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
-import androidx.navigation.navDeepLink
 import io.github.submark.core.ui.icon.IconChoice
 import io.github.submark.core.ui.navigation.AiRecognitionRoute
 import io.github.submark.core.ui.navigation.AiSettingsRoute
@@ -45,9 +44,7 @@ fun NavGraphBuilder.integrationsGraph(navController: NavController) {
     composable<PriceMonitorSettingsRoute> { entry ->
         PriceMonitorSettingsScreenRoute(onBack = { navController.navigateBack(entry) })
     }
-    composable<AiRecognitionRoute>(
-        deepLinks = listOf(navDeepLink<AiRecognitionRoute>(basePath = "submark://ai-recognize")),
-    ) { entry ->
+    composable<AiRecognitionRoute> { entry ->
         AiRecognitionScreenRoute(
             onBack = { navController.navigateBack(entry) },
             onNavigate = navigate,

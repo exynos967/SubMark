@@ -23,7 +23,7 @@ data class PreviewInput(
     val payWithWallet: Boolean,
 )
 
-enum class TargetProblem { MISSING, BEFORE_PAYMENT_DATE, BEFORE_CURRENT_END }
+enum class TargetProblem { MISSING, SINGLE_CYCLE, BEFORE_PAYMENT_DATE, BEFORE_CURRENT_END }
 
 /** Why the dates do (or do not) move; drives the explanation under the preview card. */
 enum class DateEffect { NOT_SUCCESSFUL, IN_APP_PURCHASE, OLDER_THAN_LATEST, NO_CYCLE, REGULAR, END_DATE, NEXT_BILLING }
@@ -73,13 +73,15 @@ object AddPaymentPreviewCalculator {
                 }
                 if (target != null) {
                     end = target
+                    next = next?.takeIf { it <= target }
                     days = ChronoUnit.DAYS.between(sub.endDate ?: sub.nextPaymentDate ?: input.paymentDate, target)
                 }
                 changed = true
                 DateEffect.END_DATE
             }
             adjustment == DateAdjustmentMode.NEXT_BILLING -> {
-                if (target == null) problem = TargetProblem.MISSING
+                if (sub.isSingleCycle) problem = TargetProblem.SINGLE_CYCLE
+                else if (target == null) problem = TargetProblem.MISSING
                 else {
                     next = target
                     end = null

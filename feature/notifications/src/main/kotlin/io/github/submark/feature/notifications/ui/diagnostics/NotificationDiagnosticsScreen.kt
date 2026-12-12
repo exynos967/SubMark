@@ -35,6 +35,7 @@ fun NotificationDiagnosticsScreenRoute(
     viewModel: NotificationDiagnosticsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isUnlocked = io.github.submark.core.ui.component.LocalIsUnlocked.current
     val clipboard = LocalClipboardManager.current
     val copiedLabel = stringResource(R.string.notifications_diag_copied)
     val rebuiltLabel = stringResource(R.string.notifications_diag_rebuilt)
@@ -55,8 +56,10 @@ fun NotificationDiagnosticsScreenRoute(
         viewModel.events.collect { event ->
             when (event) {
                 is DiagnosticsEvent.Copied -> {
-                    clipboard.setText(AnnotatedString(event.text))
-                    snackbarState.showSnackbar(copiedLabel)
+                    if (isUnlocked()) {
+                        clipboard.setText(AnnotatedString(event.text))
+                        snackbarState.showSnackbar(copiedLabel)
+                    }
                 }
                 DiagnosticsEvent.Rebuilt -> snackbarState.showSnackbar(rebuiltLabel)
                 DiagnosticsEvent.TestScheduled -> snackbarState.showSnackbar(testScheduledLabel)

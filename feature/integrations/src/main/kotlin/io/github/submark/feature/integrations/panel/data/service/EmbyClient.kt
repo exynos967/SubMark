@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.data.service
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import io.github.submark.feature.integrations.panel.data.EmbySnapshot
 import io.github.submark.feature.integrations.panel.data.PanelFetchException
 import io.github.submark.feature.integrations.panel.data.PanelErrorReason
@@ -112,8 +113,8 @@ class EmbyClient @Inject constructor(private val http: PanelHttp) {
     }
 
     /** Emby dates come back as "2024-02-25T13:45:12.1234567Z" (up to 7 fractional digits). */
-    private fun parseEmbyDate(text: String): Instant? = runCatching { Instant.parse(text) }.getOrElse {
-        runCatching {
+    private fun parseEmbyDate(text: String): Instant? = catchingFailure { Instant.parse(text) }.getOrElse {
+        catchingFailure {
             val (main, rest) = text.split(".", limit = 2).let { it[0] to it.getOrElse(1) { "Z" } }
             val frac = rest.trimEnd('Z')
             Instant.parse("${main}.${frac.take(9).padEnd(9, '0')}Z")
@@ -127,7 +128,7 @@ class EmbyClient @Inject constructor(private val http: PanelHttp) {
         /** Returns null when the URL is blank or not http(s). */
         fun normalizeBase(url: String): String? {
             val b = url.trim().trimEnd('/')
-            if (b.isEmpty() || (!b.startsWith("https://") && !b.startsWith("http://"))) return null
+            if (!io.github.submark.core.data.network.HostRules.allowed(b)) return null
             return b
         }
     }

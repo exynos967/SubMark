@@ -146,6 +146,7 @@ private fun openAppNotificationSettings(context: android.content.Context) {
 }
 
 private fun openExactAlarmSettings(context: android.content.Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     runCatching {
         context.startActivity(
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))
@@ -189,7 +190,7 @@ internal fun NotificationSettingsScreen(
                     else R.string.notifications_exact_denied,
                 ),
                 subtitle = if (state.exactAlarmsGranted) null else stringResource(R.string.notifications_exact_denied_hint),
-                onClick = onOpenExactAlarmSettings,
+                onClick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) onOpenExactAlarmSettings else null,
             )
             if (!state.permissionGranted) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {

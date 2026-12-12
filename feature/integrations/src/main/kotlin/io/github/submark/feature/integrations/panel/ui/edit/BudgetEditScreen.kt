@@ -1,5 +1,7 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,7 +91,8 @@ fun BudgetEditScreenRoute(
         )
     }
     if (showDuplicateInfo) {
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { showDuplicateInfo = false },
             title = { Text(stringResource(R.string.panel_budget_duplicate_title)) },
             text = { Text(stringResource(R.string.panel_budget_duplicate_message)) },
@@ -230,7 +233,10 @@ fun BudgetEditScreen(
                     isError = state.fieldError == BudgetFieldError.BASE_URL_REQUIRED,
                     supportingText = {
                         if (state.fieldError == BudgetFieldError.BASE_URL_REQUIRED) {
-                            Text(stringResource(R.string.panel_budget_base_url_required))
+                            Text(stringResource(
+                                if (state.baseUrl.isBlank()) R.string.panel_budget_base_url_required
+                                else R.string.panel_budget_base_url_invalid
+                            ))
                         }
                     },
                     singleLine = true,
@@ -261,7 +267,7 @@ fun BudgetEditScreen(
             MoneyInputField(
                 value = state.monthlyBudget,
                 onValueChange = { v -> onUpdate { it.copy(monthlyBudget = v) } },
-                label = stringResource(R.string.panel_budget_monthly),
+                label = stringResource(R.string.panel_budget_monthly) + " (" + state.currencyCode.ifBlank { "USD" } + ")",
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -277,7 +283,7 @@ fun BudgetEditScreen(
                 MoneyInputField(
                     value = state.dailyBudget,
                     onValueChange = { v -> onUpdate { it.copy(dailyBudget = v) } },
-                    label = stringResource(R.string.panel_budget_daily),
+                    label = stringResource(R.string.panel_budget_daily) + " (" + state.currencyCode.ifBlank { "USD" } + ")",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

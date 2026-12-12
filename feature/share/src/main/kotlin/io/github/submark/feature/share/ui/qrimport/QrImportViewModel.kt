@@ -1,6 +1,8 @@
 package io.github.submark.feature.share.ui.qrimport
 
 import android.content.Context
+import android.content.Intent
+import androidx.navigation.NavController
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -51,7 +53,10 @@ class QrImportViewModel @Inject constructor(
 
     init {
         val route = runCatching { savedStateHandle.toRoute<QrImportRoute>() }.getOrNull()
-        if (route?.v != null && !route.d.isNullOrBlank()) {
+        val original = savedStateHandle.get<Intent>(NavController.KEY_DEEP_LINK_INTENT)?.dataString
+        if (original != null) {
+            onTextPasted(original)
+        } else if (route?.v != null && !route.d.isNullOrBlank()) {
             onTextPasted("${QrPayloadCodec.SCHEME_PREFIX}?v=${route.v}&d=${route.d}")
         }
     }

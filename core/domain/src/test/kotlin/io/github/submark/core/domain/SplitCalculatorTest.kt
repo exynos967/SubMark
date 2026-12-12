@@ -172,4 +172,13 @@ class SplitCalculatorTest {
         val s = SplitCalculator.shares(bd("19.99"), SplitMode.RATIO, withRatios)
         assertThat(s.total()).isEqualToIgnoringScale(bd("19.99"))
     }
+
+    @Test fun toleranceNeverChargesANegativeCreatorShare() {
+        for (tail in listOf("49.5", "50.5")) {
+            val members = listOf(member("me", creator = true, ratio = "0"), member("a", ratio = "50"), member("b", ratio = tail))
+            val shares = SplitCalculator.shares(bd("1000"), SplitMode.RATIO, members)
+            assertThat(shares.values.all { it.signum() >= 0 }).isTrue()
+            assertThat(shares.total()).isEqualToIgnoringScale(bd("1000"))
+        }
+    }
 }

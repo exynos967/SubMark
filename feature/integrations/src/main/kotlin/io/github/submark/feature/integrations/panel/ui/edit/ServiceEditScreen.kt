@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -221,43 +222,54 @@ fun ServiceEditScreen(
             )
 
             if (state.type == ServiceType.EMBY) {
-                OutlinedTextField(
-                    value = state.username,
-                    onValueChange = { v -> onUpdate { it.copy(username = v) } },
-                    label = { Text(stringResource(R.string.panel_service_username)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                SettingsSwitchRow(
+                    title = stringResource(R.string.panel_service_api_key),
+                    checked = state.useApiKey,
+                    onCheckedChange = { v -> onUpdate { it.copy(useApiKey = v) } },
                 )
-                OutlinedTextField(
-                    value = state.password,
-                    onValueChange = { v -> onUpdate { it.copy(password = v) } },
-                    label = { Text(stringResource(R.string.panel_service_password)) },
-                    supportingText = {
-                        if (state.isEdit && state.hasStoredPassword) {
-                            Text(stringResource(R.string.panel_service_password_keep))
-                        }
-                    },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.apiKey,
-                    onValueChange = { v -> onUpdate { it.copy(apiKey = v) } },
-                    label = { Text(stringResource(R.string.panel_service_api_key)) },
-                    isError = state.fieldError == ServiceFieldError.AUTH_REQUIRED,
-                    supportingText = {
-                        when {
-                            state.fieldError == ServiceFieldError.AUTH_REQUIRED ->
+                if (!state.useApiKey) {
+                    OutlinedTextField(
+                        value = state.username,
+                        onValueChange = { v -> onUpdate { it.copy(username = v) } },
+                        label = { Text(stringResource(R.string.panel_service_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = { v -> onUpdate { it.copy(password = v) } },
+                        label = { Text(stringResource(R.string.panel_service_password)) },
+                        isError = state.fieldError == ServiceFieldError.AUTH_REQUIRED,
+                        supportingText = {
+                            if (state.fieldError == ServiceFieldError.AUTH_REQUIRED) {
                                 Text(stringResource(R.string.panel_service_auth_required))
-                            state.isEdit && state.hasStoredApiKey ->
-                                Text(stringResource(R.string.panel_service_api_key_keep))
-                        }
-                    },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                            } else if (state.isEdit && state.hasStoredPassword) {
+                                Text(stringResource(R.string.panel_service_password_keep))
+                            }
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = state.apiKey,
+                        onValueChange = { v -> onUpdate { it.copy(apiKey = v) } },
+                        label = { Text(stringResource(R.string.panel_service_api_key)) },
+                        isError = state.fieldError == ServiceFieldError.AUTH_REQUIRED,
+                        supportingText = {
+                            when {
+                                state.fieldError == ServiceFieldError.AUTH_REQUIRED ->
+                                    Text(stringResource(R.string.panel_service_auth_required))
+                                state.isEdit && state.hasStoredApiKey ->
+                                    Text(stringResource(R.string.panel_service_api_key_keep))
+                            }
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             SectionCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
@@ -332,7 +344,7 @@ fun ServiceEditScreen(
                         value = "",
                     )
                     state.lastError?.let { reason ->
-                        val label = runCatching {
+                        val label = catchingFailure {
                             io.github.submark.feature.integrations.panel.data.PanelErrorReason.valueOf(reason)
                         }.getOrNull()?.let { r -> stringResource(r.messageRes()) } ?: reason
                         Text(

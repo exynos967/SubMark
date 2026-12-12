@@ -72,6 +72,7 @@ fun Throwable.uiMessage(fallback: UiText = UiText.res(R.string.integrations_erro
     is io.github.submark.feature.integrations.data.rawg.RawgException -> error.toUiText()
     is io.github.submark.feature.integrations.data.icons.IconPackException -> error.toUiText()
     is io.github.submark.feature.integrations.data.ai.AiException -> error.toUiText()
+    is io.github.submark.core.data.network.ResponseTooLarge -> UiText.res(R.string.integrations_error_too_large)
     else -> fallback
 }
 

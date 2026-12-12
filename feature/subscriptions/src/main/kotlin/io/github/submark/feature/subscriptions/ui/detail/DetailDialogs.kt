@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.detail
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -185,7 +187,8 @@ internal fun WishlistActivationDialog(
     var walletId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(walletId, toLifetime) { onCheckWallet(walletId.takeIf { toLifetime }) }
     val usable = wallets.filter { it.isActive && it.deletedAt == null }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subscriptions_detail_wishlist_title)) },
         text = {
@@ -242,7 +245,8 @@ internal fun TrialEndedDialog(
     onDelete: () -> Unit,
     onLater: () -> Unit,
 ) {
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onLater,
         title = { Text(stringResource(R.string.subscriptions_detail_trial_title)) },
         text = {
@@ -279,7 +283,8 @@ internal fun DeleteDialog(state: DeleteDialogState, onDelete: (reverse: Boolean)
         )
         return
     }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text(title) },
@@ -304,7 +309,7 @@ internal fun DeleteDialog(state: DeleteDialogState, onDelete: (reverse: Boolean)
 internal fun PhotoViewer(photo: SubscriptionPhoto, onDelete: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var confirm by rememberSaveable { mutableStateOf(false) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (!LocalAppLocked.current) Dialog(onDismissRequest = onDismiss, properties = DialogProperties(securePolicy = LocalSecurePolicy.current, usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AsyncImage(
                 model = photoFile(context, photo.fileName),

@@ -20,6 +20,12 @@ class RemoveStoredValueMigration : AutoMigrationSpec {
     }
 }
 
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE payment_records ADD COLUMN prevCycleAnchorDate TEXT")
+    }
+}
+
 /** v3 -> v4: the "invited" member status is gone; such members never had a share, exactly like inactive ones. */
 class RemovePendingMemberMigration : AutoMigrationSpec {
     override fun onPostMigrate(db: SupportSQLiteDatabase) {

@@ -4,13 +4,16 @@ import io.github.submark.core.model.BillingCycle
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.CycleUnit
 import io.github.submark.core.model.IconType
-import io.github.submark.core.model.Money
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionPrefill
 import io.github.submark.core.model.SystemCategory
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import java.net.URI
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.util.Base64
@@ -26,6 +29,8 @@ object QrPayloadCodec {
     const val SCHEME_PREFIX = "submark://import"
     const val CURRENT_VERSION = 1
     /** Deflate stays effective only up to a point; reject absurd payloads up front. */
+    private const val MAX_CHILDREN = 50
+    private val pricePattern = Regex("[0-9]{1,15}([.][0-9]{1,8})?")
     private const val MAX_DECODED_BYTES = 64 * 1024
     private const val MAX_INFLATED_BYTES = 256 * 1024
 
@@ -54,6 +59,12 @@ object QrPayloadCodec {
         val children: List<Payload> = emptyList(),
     )
 
+    sealed interface EncodeResult {
+        data class Success(val content: String) : EncodeResult
+        data object InvalidFields : EncodeResult
+        data object TooLarge : EncodeResult
+    }
+
     sealed interface DecodeResult {
         data class Success(val payload: Payload) : DecodeResult
         data object NotSubMark : DecodeResult
@@ -73,7 +84,7 @@ object QrPayloadCodec {
     ): Payload = Payload(
         name = sub.name,
         kind = sub.kind,
-        price = sub.price.toPlainString(),
+        price = if (sub.price.scale() in -15..8) sub.price.toPlainString() else sub.price.toString(),
         currency = sub.currencyCode,
         cycle = sub.billingCycle,
         cycleCount = sub.customCycleCount,
@@ -97,8 +108,10 @@ object QrPayloadCodec {
     )
 
     /** Encodes to the full `submark://import?...` string. */
-    fun encode(payload: Payload): String {
+    fun encode(payload: Payload): EncodeResult {
+        if (!payload.valid()) return EncodeResult.InvalidFields
         val raw = json.encodeToString(Payload.serializer(), payload).encodeToByteArray()
+        if (raw.size > MAX_INFLATED_BYTES) return EncodeResult.TooLarge
         val deflater = Deflater(Deflater.BEST_COMPRESSION)
         deflater.setInput(raw)
         deflater.finish()
@@ -109,19 +122,22 @@ object QrPayloadCodec {
             out.write(buffer, 0, n)
         }
         deflater.end()
+        if (out.size() > MAX_DECODED_BYTES) return EncodeResult.TooLarge
         val data = Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
-        return "$SCHEME_PREFIX?v=${payload.v}&d=$data"
+        return EncodeResult.Success("$SCHEME_PREFIX?v=${payload.v}&d=$data")
     }
 
     /** Decodes a `submark://import` string; tolerant of surrounding whitespace. */
     fun decode(text: String): DecodeResult {
         val trimmed = text.trim()
-        if (!trimmed.startsWith(SCHEME_PREFIX)) return DecodeResult.NotSubMark
-        val query = trimmed.substringAfter('?', "")
-        val params = query.split('&').mapNotNull {
-            val idx = it.indexOf('=')
-            if (idx <= 0) null else it.substring(0, idx) to it.substring(idx + 1)
-        }.toMap()
+        if (trimmed.length > MAX_DECODED_BYTES * 2) return DecodeResult.Malformed
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return DecodeResult.NotSubMark
+        if (uri.scheme != "submark" || uri.rawAuthority != "import" || uri.host != "import" ||
+            uri.rawPath != "" || uri.rawFragment != null
+        ) return DecodeResult.NotSubMark
+        val fields = uri.rawQuery?.split('&', limit = 3) ?: return DecodeResult.Malformed
+        if (fields.size != 2 || fields.any { '=' !in it }) return DecodeResult.Malformed
+        val params = fields.associate { it.substringBefore('=') to it.substringAfter('=') }
         val version = params["v"]?.toIntOrNull() ?: return DecodeResult.Malformed
         if (version != CURRENT_VERSION) return DecodeResult.UnsupportedVersion
         val data = params["d"] ?: return DecodeResult.Malformed
@@ -142,12 +158,32 @@ object QrPayloadCodec {
         if (raw.size > MAX_INFLATED_BYTES) return DecodeResult.Malformed
 
         return try {
-            val payload = json.decodeFromString(Payload.serializer(), raw.decodeToString())
-            if (payload.v != CURRENT_VERSION) DecodeResult.UnsupportedVersion else DecodeResult.Success(payload)
+            val root = json.parseToJsonElement(raw.decodeToString(throwOnInvalidSequence = true))
+            val children = root.jsonObject["children"]?.jsonArray.orEmpty()
+            if (children.size > MAX_CHILDREN || children.any { !it.jsonObject["children"]?.jsonArray.isNullOrEmpty() }) {
+                return DecodeResult.Malformed
+            }
+            val payload = json.decodeFromJsonElement(Payload.serializer(), root)
+            when {
+                payload.v != CURRENT_VERSION -> DecodeResult.UnsupportedVersion
+                !payload.valid() -> DecodeResult.Malformed
+                else -> DecodeResult.Success(payload)
+            }
         } catch (e: Exception) {
             DecodeResult.Malformed
         }
     }
+
+    private fun Payload.valid(): Boolean =
+        validFields() && children.size <= MAX_CHILDREN &&
+            children.all { it.children.isEmpty() && it.validFields() }
+
+    private fun Payload.validFields(): Boolean =
+        v == CURRENT_VERSION && name.isNotBlank() && name.length <= 200 &&
+            (price == null || pricePattern.matches(price)) && (cycleCount == null || cycleCount in 1..10_000) &&
+            currency.orEmpty().length <= 16 && category.orEmpty().length <= 64 &&
+            iconValue.orEmpty().length <= 2048 && website.orEmpty().length <= 2048 &&
+            notes.orEmpty().length <= 4096 && description.orEmpty().length <= 2048 && sharer.orEmpty().length <= 200
 
     private fun inflate(compressed: ByteArray): ByteArray? {
         val inflater = Inflater()
@@ -176,7 +212,7 @@ object QrPayloadCodec {
             SubscriptionKind.WISHLIST -> SubscriptionKind.REGULAR
             else -> payload.kind
         },
-        price = payload.price?.let { runCatching { BigDecimal(it) }.getOrNull() },
+        price = payload.price?.takeIf(pricePattern::matches)?.let(::BigDecimal),
         currencyCode = payload.currency,
         billingCycle = payload.cycle,
         customCycleCount = payload.cycleCount,

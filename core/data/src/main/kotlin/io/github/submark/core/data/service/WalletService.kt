@@ -29,8 +29,10 @@ import javax.inject.Singleton
 /** Sum of active BALANCE_TRACKED wallets in [currencyCode]; wallets without a usable rate are listed. */
 data class TrackedAssets(val total: BigDecimal, val currencyCode: String, val walletCount: Int, val missingRateCodes: Set<String>)
 
-/** How long a wallet can pay a subscription. [payableCycles] null = unlimited (overdraft allowed). */
+enum class CoverageStatus { FINITE, UNLIMITED, FREE, RATE_MISSING }
+
 data class WalletCoverage(
+    val status: CoverageStatus,
     val perCycleAmount: BigDecimal?,
     val payableCycles: Long?,
     val coversUntil: LocalDate?,
@@ -162,8 +164,8 @@ class WalletService @Inject internal constructor(
          * Coverage of [subscription] by [wallet]: whole cycles payable from the balance (plus credit limit),
          * and the due date of the last covered cycle. Unlimited for SETTLEMENT_ONLY and CREDIT without a limit.
          */
-        fun coverage(subscription: Subscription, wallet: Wallet, converter: CurrencyConverter, linkedSubscriptionCount: Int): WalletCoverage {
-            val perCycle = converter.convert(subscription.price, subscription.currencyCode, wallet.currencyCode)
+        fun coverage(subscription: Subscription, wallet: Wallet, converter: CurrencyConverter, linkedSubscriptionCount: Int, ownPrice: BigDecimal?): WalletCoverage {
+            val perCycle = if (ownPrice == null || ownPrice.signum() == 0) ownPrice else converter.convert(ownPrice, subscription.currencyCode, wallet.currencyCode)
                 ?.setScale(2, RoundingMode.HALF_UP)
             val available = when (wallet.kind) {
                 WalletKind.BALANCE_TRACKED -> wallet.balance
@@ -171,13 +173,27 @@ class WalletService @Inject internal constructor(
                 WalletKind.SETTLEMENT_ONLY -> null
             }
             if (available == null || perCycle == null || perCycle.signum() <= 0) {
-                return WalletCoverage(perCycle, null, null, linkedSubscriptionCount)
+                val status = when {
+                    perCycle == null -> CoverageStatus.RATE_MISSING
+                    perCycle.signum() == 0 -> CoverageStatus.FREE
+                    else -> CoverageStatus.UNLIMITED
+                }
+                return WalletCoverage(status, perCycle, null, null, linkedSubscriptionCount)
             }
             val cycles = maxOf(0L, available.divide(perCycle, MathContext.DECIMAL64).setScale(0, RoundingMode.DOWN).toLong())
             val cycle = BillingCalculator.cycleLength(subscription)
             val next = subscription.nextPaymentDate
-            val until = if (cycles > 0 && cycle != null && next != null) BillingCalculator.add(next, cycle, cycles - 1) else null
-            return WalletCoverage(perCycle, cycles, until, linkedSubscriptionCount)
+            val until = if (cycles > 0 && cycle != null && next != null && next <= (subscription.endDate ?: LocalDate.MAX)) {
+                val anchor = subscription.cycleAnchorDate ?: next
+                val first = BillingCalculator.firstOccurrenceIndex(anchor, cycle, next, inclusive = true)
+                val last = if (BillingCalculator.occurrence(anchor, cycle, first) == next) {
+                    BillingCalculator.occurrence(anchor, cycle, first + cycles - 1)
+                } else {
+                    BillingCalculator.add(next, cycle, cycles - 1)
+                }
+                minOf(last, subscription.endDate ?: last)
+            } else null
+            return WalletCoverage(CoverageStatus.FINITE, perCycle, cycles, until, linkedSubscriptionCount)
         }
     }
 

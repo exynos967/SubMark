@@ -1,5 +1,6 @@
 package io.github.submark.core.data.settings
 
+import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.BundlePaymentSyncMode
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.Time
@@ -30,6 +31,7 @@ data class AppSettings(
     val money: MoneySettings = MoneySettings(),
     val notifications: NotificationSettings = NotificationSettings(),
     val security: SecuritySettings = SecuritySettings(),
+    val securityMigrated: Boolean = false,
     val integrations: IntegrationSettings = IntegrationSettings(),
     val onboardingCompleted: Boolean = false,
     val developerOptionsUnlocked: Boolean = false,
@@ -158,6 +160,8 @@ data class AddFormSettings(
     val showSharedSection: Boolean = true,
     val showTagManagement: Boolean = true,
 ) {
+    fun showSharing(alreadyShared: Boolean) = showSharedSection || alreadyShared
+
     companion object {
         val FULL = AddFormSettings()
         val MINIMAL = AddFormSettings(
@@ -195,11 +199,20 @@ data class MoneySettings(
     /** Replaced by the device-locale currency on first launch (see AppSettingsSerializer). */
     val defaultCurrencyCode: String = "USD",
     val showCurrencyConversion: Boolean = true,
-    /** In the default currency; null = no budget. */
+    /** Legacy budgets use the default currency until its first change. */
     val annualBudget: Money? = null,
     val hideDecimalPlaces: Boolean = false,
     val financialDetailFilter: FinancialDetailFilter = FinancialDetailFilter.INCLUDE_LIFETIME,
-)
+    val budgetCurrencyCode: String? = null,
+) {
+    fun budgetInDefault(converter: CurrencyConverter): Money? =
+        annualBudget?.let { converter.convert(it, budgetCurrencyCode ?: defaultCurrencyCode, defaultCurrencyCode) }
+
+    fun withDefaultCurrency(code: String): MoneySettings = copy(
+        defaultCurrencyCode = code,
+        budgetCurrencyCode = annualBudget?.let { budgetCurrencyCode ?: defaultCurrencyCode },
+    )
+}
 
 @Serializable
 data class NotificationSettings(
@@ -224,8 +237,10 @@ data class SecuritySettings(
     val biometricEnabled: Boolean = false,
     val failedAttempts: Int = 0,
     val lockoutUntil: Timestamp? = null,
+    val lockoutStartedMs: Long? = null,
+    val recoveryRequired: Boolean = false,
 ) {
-    val hasPasscode: Boolean get() = passcodeHash != null
+    val hasPasscode: Boolean get() = recoveryRequired || passcodeHash != null
 }
 
 @Serializable

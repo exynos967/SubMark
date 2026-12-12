@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.unit.dp
+import io.github.submark.core.data.result.DataError
+import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.ui.component.LoadingState
 import io.github.submark.core.ui.component.SubMarkTopAppBar
 import io.github.submark.core.ui.format.UiText
@@ -55,12 +57,25 @@ internal fun BackupPage(
     }
 }
 
+internal fun DataError.backupErrorText(): UiText = when (this) {
+    is DataError.Invalid -> when (reason) {
+        InvalidReason.PAYLOAD_TOO_LARGE -> UiText.res(R.string.backup_error_too_large)
+        InvalidReason.MISSING_PHOTO -> UiText.res(R.string.backup_error_missing_photo)
+        InvalidReason.MALFORMED_EXPORT -> UiText.res(R.string.backup_import_malformed)
+        InvalidReason.UNSUPPORTED_EXPORT_VERSION -> UiText.res(R.string.backup_import_unsupported)
+        else -> UiText.res(R.string.backup_import_failed)
+    }
+    is DataError.Network -> UiText.res(R.string.backup_error_network, message ?: "")
+    else -> UiText.res(R.string.backup_import_failed)
+}
+
 /** Localized label for a [WebDavError]. */
 internal fun WebDavError.toUiText(): UiText = when (this) {
     WebDavError.InvalidUrl -> UiText.res(R.string.backup_error_invalid_url)
     WebDavError.PlainHttpNotAllowed -> UiText.res(R.string.backup_error_http_plain)
     WebDavError.HostNotLocal -> UiText.res(R.string.backup_error_host_not_local)
     is WebDavError.Http -> UiText.res(R.string.backup_error_http_status, code, message)
+    WebDavError.PayloadTooLarge -> UiText.res(R.string.backup_error_too_large)
     WebDavError.MalformedResponse -> UiText.res(R.string.backup_error_malformed)
     is WebDavError.Io -> UiText.res(R.string.backup_error_network, message ?: "")
     WebDavError.Canceled -> UiText.res(R.string.backup_error_canceled)
@@ -72,6 +87,8 @@ internal fun BackupRunner.BackupFailure.toUiText(): UiText = when (this) {
     BackupRunner.BackupFailure.MissingPassword -> UiText.res(R.string.backup_error_missing_password)
     BackupRunner.BackupFailure.MissingEncryptionPassword -> UiText.res(R.string.backup_error_missing_enc_password)
     is BackupRunner.BackupFailure.VerifyMismatch -> UiText.res(R.string.backup_error_verify_size, expected, actual)
+    BackupRunner.BackupFailure.PayloadTooLarge -> UiText.res(R.string.backup_error_too_large)
+    BackupRunner.BackupFailure.MissingPhoto -> UiText.res(R.string.backup_error_missing_photo)
     BackupRunner.BackupFailure.StagedMissing -> UiText.res(R.string.backup_error_staged_missing)
     is BackupRunner.BackupFailure.Io -> UiText.res(R.string.backup_error_network, message ?: "")
 }
@@ -80,12 +97,13 @@ internal fun BackupRunner.RestoreFailure.toUiText(): UiText = when (this) {
     is BackupRunner.RestoreFailure.Dav -> error.toUiText()
     BackupRunner.RestoreFailure.MissingPassword -> UiText.res(R.string.backup_error_missing_enc_password)
     BackupRunner.RestoreFailure.WrongEncryptionPassword -> UiText.res(R.string.backup_error_wrong_password)
+    BackupRunner.RestoreFailure.EncryptionRequired -> UiText.res(R.string.backup_error_encryption_required)
     BackupRunner.RestoreFailure.InvalidManifest -> UiText.res(R.string.backup_error_manifest)
     BackupRunner.RestoreFailure.UnsupportedManifestVersion -> UiText.res(R.string.backup_error_manifest_version)
     is BackupRunner.RestoreFailure.UnsupportedExportVersion -> UiText.res(R.string.backup_error_export_version)
     is BackupRunner.RestoreFailure.ChecksumMismatch -> UiText.res(R.string.backup_error_checksum)
     is BackupRunner.RestoreFailure.SizeMismatch -> UiText.res(R.string.backup_error_size)
-    is BackupRunner.RestoreFailure.Import -> UiText.res(R.string.backup_import_failed)
+    is BackupRunner.RestoreFailure.Import -> error.backupErrorText()
     is BackupRunner.RestoreFailure.Io -> UiText.res(R.string.backup_error_network, message ?: "")
 }
 

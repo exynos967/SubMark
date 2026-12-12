@@ -39,59 +39,52 @@ class AppLockController internal constructor(
     val isBiometricEnabled: Flow<Boolean> =
         settings.settings.map { it.security.hasPasscode && it.security.biometricEnabled }.distinctUntilChanged()
 
-    /** [backgroundedAt] null = cold start. Does not check [isLockEnabled]. */
-    fun shouldLock(backgroundedAt: Instant?, now: Instant): Boolean =
-        backgroundedAt == null || Duration.between(backgroundedAt, now) >= GRACE_PERIOD
 
-    suspend fun lockedUntil(): Instant? = LockoutPolicy.lockedUntil(settings.settings.first().security, time.now())
+    suspend fun lockedUntil(): Instant? =
+        LockoutPolicy.lockedUntil(settings.settings.first().security, time.now(), time.elapsedRealtimeMs())
 
     suspend fun verify(code: String): VerifyResult {
         val security = settings.settings.first().security
         val now = time.now()
-        LockoutPolicy.lockedUntil(security, now)?.let { return VerifyResult.LockedOut(it) }
+        LockoutPolicy.lockedUntil(security, now, time.elapsedRealtimeMs())?.let { return VerifyResult.LockedOut(it) }
+        check(!security.recoveryRequired)
         val hash = security.passcodeHash ?: return VerifyResult.Success
         val salt = security.passcodeSalt.orEmpty()
         val ok = withContext(hashDispatcher) { PasscodeHasher.verify(code, hash, salt) }
         if (ok) {
-            settings.update { it.copy(security = LockoutPolicy.afterSuccess(it.security)) }
+            settings.updateSecurity(LockoutPolicy::afterSuccess)
             return VerifyResult.Success
         }
-        settings.update { it.copy(security = LockoutPolicy.afterFailure(it.security, now)) }
+        settings.updateSecurity { LockoutPolicy.afterFailure(it, now, time.elapsedRealtimeMs()) }
         val updated = settings.settings.first().security
-        return LockoutPolicy.lockedUntil(updated, now)?.let { VerifyResult.LockedOut(it) }
+        return LockoutPolicy.lockedUntil(updated, now, time.elapsedRealtimeMs())?.let { VerifyResult.LockedOut(it) }
             ?: VerifyResult.Wrong(LockoutPolicy.MAX_ATTEMPTS - updated.failedAttempts)
     }
 
-    suspend fun setPasscode(code: String) {
+    suspend fun setPasscode(code: String, beforeWrite: () -> Boolean) {
         val hashed = withContext(hashDispatcher) { PasscodeHasher.hash(code) }
-        settings.update {
-            it.copy(security = it.security.copy(passcodeHash = hashed.hash, passcodeSalt = hashed.salt, failedAttempts = 0, lockoutUntil = null))
+        if (!beforeWrite()) return
+        settings.updateSecurity {
+            LockoutPolicy.afterSuccess(it).copy(passcodeHash = hashed.hash, passcodeSalt = hashed.salt)
         }
     }
 
-    /** Also turns biometric unlock off, since it requires a passcode. */
     suspend fun removePasscode() {
-        settings.update {
-            it.copy(
-                security = it.security.copy(
-                    passcodeHash = null, passcodeSalt = null, biometricEnabled = false, failedAttempts = 0, lockoutUntil = null,
-                ),
-            )
-        }
+        settings.updateSecurity { io.github.submark.core.data.settings.SecuritySettings() }
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
-        settings.update { s ->
-            s.copy(security = s.security.copy(biometricEnabled = enabled && s.security.hasPasscode))
-        }
+        settings.updateSecurity { it.copy(biometricEnabled = enabled && it.hasPasscode) }
     }
 
-    /** A successful biometric unlock also clears failed passcode attempts. */
     suspend fun onBiometricSuccess() {
-        settings.update { it.copy(security = LockoutPolicy.afterSuccess(it.security)) }
+        settings.updateSecurity(LockoutPolicy::afterSuccess)
     }
 
     companion object {
+        fun shouldLock(backgroundedAt: Long, now: Long): Boolean =
+            now < backgroundedAt || now - backgroundedAt >= GRACE_PERIOD.toMillis()
+
         val GRACE_PERIOD: Duration = Duration.ofSeconds(30)
     }
 }

@@ -10,7 +10,7 @@ class ItunesParserTest {
     fun `lookup returns complete price`() {
         val body = """{"resultCount":1,"results":[{"trackId":123,"trackName":"App","price":4.99,
             |"formattedPrice":"$4.99","currency":"USD"}]}""".trimMargin()
-        val result = ItunesParser.toAppPrice(body, "us")
+        val result = ItunesParser.toAppPrice(body, "us", 123)
         assertThat(result.isSuccess).isTrue()
         val price = result.getOrThrow()
         assertThat(price.region).isEqualTo("US")
@@ -23,7 +23,7 @@ class ItunesParserTest {
     fun `free app returns zero price`() {
         val body = """{"resultCount":1,"results":[{"trackId":1,"trackName":"Free","price":0.0,
             |"formattedPrice":"Free","currency":"USD"}]}""".trimMargin()
-        val result = ItunesParser.toAppPrice(body, "cn")
+        val result = ItunesParser.toAppPrice(body, "cn", 1)
         assertThat(result.isSuccess).isTrue()
         assertThat(result.getOrThrow().price).isEqualTo(BigDecimal.valueOf(0.0))
     }
@@ -31,7 +31,7 @@ class ItunesParserTest {
     @Test
     fun `missing price is incomplete - no record may be written`() {
         val body = """{"resultCount":1,"results":[{"trackId":1,"trackName":"X","currency":"USD"}]}"""
-        val result = ItunesParser.toAppPrice(body, "us")
+        val result = ItunesParser.toAppPrice(body, "us", 1)
         assertThat(result.isFailure).isTrue()
         assertThat((result.exceptionOrNull() as ItunesException).error).isEqualTo(ItunesError.IncompletePrice)
     }
@@ -40,7 +40,7 @@ class ItunesParserTest {
     fun `missing currency is incomplete`() {
         val body = """{"resultCount":1,"results":[{"trackId":1,"trackName":"X","price":9.99}]}"""
         assertThat(
-            (ItunesParser.toAppPrice(body, "us").exceptionOrNull() as ItunesException).error,
+            (ItunesParser.toAppPrice(body, "us", 1).exceptionOrNull() as ItunesException).error,
         ).isEqualTo(ItunesError.IncompletePrice)
     }
 
@@ -48,14 +48,14 @@ class ItunesParserTest {
     fun `no items in storefront`() {
         val body = """{"resultCount":0,"results":[]}"""
         assertThat(
-            (ItunesParser.toAppPrice(body, "jp").exceptionOrNull() as ItunesException).error,
+            (ItunesParser.toAppPrice(body, "jp", 1).exceptionOrNull() as ItunesException).error,
         ).isEqualTo(ItunesError.NoItems)
     }
 
     @Test
     fun `invalid json is a parse error`() {
         assertThat(
-            (ItunesParser.toAppPrice("garbage", "us").exceptionOrNull() as ItunesException).error,
+            (ItunesParser.toAppPrice("garbage", "us", 1).exceptionOrNull() as ItunesException).error,
         ).isEqualTo(ItunesError.Parse)
     }
 
@@ -72,8 +72,9 @@ class ItunesParserTest {
 
     @Test
     fun `app id mismatch rows without trackId are skipped`() {
-        val body = """{"resultCount":2,"results":[{"wrapperType":"track"},{"trackId":5,"trackName":"Y","price":1.0,"currency":"USD"}]}"""
-        val price = ItunesParser.toAppPrice(body, "us").getOrThrow()
+        val body = """{"resultCount":2,"results":[{"trackId":4,"price":100,"currency":"USD"},{"trackId":5,"trackName":"Y","price":1.0,"currency":"USD"}]}"""
+        val price = ItunesParser.toAppPrice(body, "us", 5).getOrThrow()
+        assertThat(ItunesParser.toAppPrice(body, "us", 6).isFailure).isTrue()
         assertThat(price.trackName).isEqualTo("Y")
     }
 }

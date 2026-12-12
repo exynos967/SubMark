@@ -1,5 +1,7 @@
 package io.github.submark.feature.money.ui.record
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -232,7 +234,8 @@ fun PaymentRecordScreen(
         )
     }
     state.error?.let { error ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = onDismissError,
             title = { Text(stringResource(R.string.money_record_delete_failed)) },
             text = { Text(error.asString()) },

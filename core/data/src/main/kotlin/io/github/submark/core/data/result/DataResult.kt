@@ -37,6 +37,7 @@ sealed interface DataError {
     data class UnsupportedCurrency(val currencyCode: String) : DataError
     /** The entity changed since the caller read it. */
     data object Stale : DataError
+    data class Storage(val message: String?) : DataError
     data class Network(val message: String?) : DataError
 }
 
@@ -85,4 +86,6 @@ enum class InvalidReason {
     NOT_SYSTEM,
     UNSUPPORTED_EXPORT_VERSION,
     MALFORMED_EXPORT,
+    PAYLOAD_TOO_LARGE,
+    MISSING_PHOTO,
 }

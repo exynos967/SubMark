@@ -109,6 +109,10 @@ class PopularRepositoriesViewModel @Inject constructor(
         if (form.saving) return
         val name = form.name.trim()
         val url = form.url.trim()
+        if (!io.github.submark.core.data.network.HostRules.allowed(url)) {
+            messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+            return
+        }
         if (name.isEmpty()) {
             viewModelScope.launch { messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_error_blank_name))) }
             return
@@ -118,11 +122,11 @@ class PopularRepositoriesViewModel @Inject constructor(
             try {
                 val editing = form.editing
                 val repo = if (editing != null) {
-                    editing.copy(
+                    service.updateRepository(editing.copy(
                         name = name,
                         url = url,
                         description = form.description.trim().takeIf { it.isNotEmpty() },
-                    ).also { service.updateRepository(it) }
+                    ))
                 } else {
                     service.addRepository(name, url, form.description.trim().takeIf { it.isNotEmpty() })
                 }
@@ -130,6 +134,8 @@ class PopularRepositoriesViewModel @Inject constructor(
                 service.loadCatalog(forceRefresh = true)
                 local.update { it.copy(form = RepoFormState()) }
                 messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_repo_saved, repo.name)))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 local.update { it.copy(form = it.form.copy(saving = false)) }
                 messagesCh.send(SnackbarMessage(e.uiMessage()))

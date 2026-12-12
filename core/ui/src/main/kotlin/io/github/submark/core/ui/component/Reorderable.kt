@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -50,20 +49,20 @@ fun <T> ReorderableItemsColumn(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
     itemContent: @Composable (item: T, isDragging: Boolean, dragHandle: Modifier) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = io.github.submark.core.ui.component.appHaptics()
     val moveUp = stringResource(R.string.ui_action_move_up)
     val moveDown = stringResource(R.string.ui_action_move_down)
     ReorderableColumn(
         list = items,
         onSettle = { from, to -> if (from != to) onMove(from, to) },
-        onMove = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+        onMove = { haptics?.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
         modifier = modifier,
         verticalArrangement = verticalArrangement,
     ) { index, item, isDragging ->
         key(key(item)) {
             val elevation by animateDpAsState(if (isDragging) 6.dp else 0.dp, label = "dragElevation")
             val handle = Modifier.draggableHandle(
-                onDragStarted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                onDragStarted = { haptics?.performHapticFeedback(HapticFeedbackType.LongPress) },
             )
             Surface(
                 shadowElevation = elevation,

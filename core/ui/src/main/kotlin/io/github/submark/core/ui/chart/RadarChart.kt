@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.submark.core.ui.theme.ChartOtherColor
@@ -81,6 +83,7 @@ fun RadarChart(
             val center = Offset(size.width / 2f, size.height / 2f)
             val labelRoom = 28.dp.toPx()
             val radius = min(size.width, size.height) / 2f - labelRoom
+            if (radius <= 0f) return@Canvas
             fun point(i: Int, r: Float): Offset {
                 val a = ChartMath.axisRadians(i, n)
                 return Offset(center.x + r * cos(a).toFloat(), center.y + r * sin(a).toFloat())
@@ -101,9 +104,22 @@ fun RadarChart(
                     strokeWidth = if (i == selectedAxis) 2.dp.toPx() else 1.dp.toPx(),
                 )
                 val style = if (i == selectedAxis) selectedLabelStyle else labelStyle
-                val layout = measurer.measure(axes[i], style, maxLines = 1)
                 val p = point(i, radius + labelRoom / 2)
-                val x = (p.x - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f))
+                val centered = kotlin.math.abs(p.x - center.x) < 1f
+                val available = when {
+                    centered -> size.width
+                    p.x < center.x -> p.x
+                    else -> size.width - p.x
+                }
+                val layout = measurer.measure(
+                    axes[i], style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = available.toInt().coerceAtLeast(1)),
+                )
+                val x = when {
+                    centered -> center.x - layout.size.width / 2f
+                    p.x < center.x -> p.x - layout.size.width
+                    else -> p.x
+                }
                 drawText(layout, topLeft = Offset(x, p.y - layout.size.height / 2f))
             }
             series.forEachIndexed { si, s ->

@@ -221,12 +221,12 @@ private fun Content(
                     )
                 }
             } else {
-                items(stats, key = { it.region }) { regionStats ->
+                items(stats, key = { it.key }) { regionStats ->
                     RegionSection(
                         stats = regionStats,
-                        records = state.records.filter { it.region == regionStats.region },
-                        collapsed = regionStats.region in state.collapsedRegions,
-                        onToggle = { onToggleRegion(regionStats.region) },
+                        records = state.records.filter { it.region == regionStats.region && it.currencyCode == regionStats.currencyCode },
+                        collapsed = regionStats.key in state.collapsedRegions,
+                        onToggle = { onToggleRegion(regionStats.key) },
                     )
                 }
             }
@@ -241,7 +241,7 @@ private fun RegionSection(
     collapsed: Boolean,
     onToggle: () -> Unit,
 ) {
-    var selected by remember(stats.region) { mutableStateOf<Int?>(null) }
+    var selected by remember(stats.key) { mutableStateOf<Int?>(null) }
     SectionCard(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {

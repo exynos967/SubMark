@@ -1,5 +1,6 @@
 package io.github.submark.feature.backup.data
 
+import io.github.submark.core.data.network.HostRules
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 

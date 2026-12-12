@@ -134,7 +134,7 @@ fun SubMarkDatePickerDialog(
         initialDisplayedMonthMillis = clampedInitial.toPickerMillis(),
         selectableDates = selectable,
     )
-    DatePickerDialog(
+    if (!LocalAppLocked.current) DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
@@ -193,7 +193,8 @@ fun TimePickerField(
     if (open) {
         val initial = time ?: LocalTime.of(9, 0)
         val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour)
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { open = false },
             title = { Text(label) },
             text = { TimePicker(state = state) },

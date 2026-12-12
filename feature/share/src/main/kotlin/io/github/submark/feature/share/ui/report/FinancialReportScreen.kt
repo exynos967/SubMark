@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,8 +47,7 @@ import io.github.submark.core.ui.component.SubMarkTopAppBar
 import io.github.submark.feature.share.R
 import io.github.submark.feature.share.data.PosterSaveResult
 import io.github.submark.feature.share.data.PosterStorage
-import kotlinx.coroutines.launch
-import java.time.LocalDate
+import io.github.submark.feature.share.ui.rememberPosterTask
 import java.time.YearMonth
 
 @Composable
@@ -76,7 +74,7 @@ fun FinancialReportPosterScreen(
     posterStorage: PosterStorage,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val posterTask = rememberPosterTask()
     val graphicsLayer = rememberGraphicsLayer()
     val context = LocalContext.current
     var periodKind by remember { mutableStateOf(PeriodKind.MONTH) }
@@ -84,7 +82,7 @@ fun FinancialReportPosterScreen(
     val savedMessage = stringResource(R.string.share_saved_toast)
     val saveFailedMessage = stringResource(R.string.share_save_failed)
     val shareText = stringResource(R.string.report_share_text)
-    val today = uiState.generatedDate ?: LocalDate.now()
+    val today = uiState.generatedDate
 
     val start = uiState.periodStart ?: today.withDayOfMonth(1)
     val end = uiState.periodEnd ?: today.withDayOfMonth(today.lengthOfMonth())
@@ -252,12 +250,13 @@ fun FinancialReportPosterScreen(
                     Button(
                         onClick = {
                             if (busy) return@Button
-                            scope.launch {
+                            posterTask.launch {
                                 busy = true
                                 val result = try {
                                     val bitmap = graphicsLayer.captureBitmapOrNull()
+                                    posterTask.ensureUnlocked()
                                     if (bitmap != null) {
-                                        posterStorage.saveToGallery(bitmap, "submark_report_${start}_${end}")
+                                        posterStorage.saveToGallery(bitmap, "submark_report_${start}_${end}", posterTask::ensureUnlocked)
                                     } else {
                                         PosterSaveResult.Failed
                                     }
@@ -278,10 +277,11 @@ fun FinancialReportPosterScreen(
                     OutlinedButton(
                         onClick = {
                             if (busy) return@OutlinedButton
-                            scope.launch {
+                            posterTask.launch {
                                 busy = true
                                 val uri = try {
                                     val bitmap = graphicsLayer.captureBitmapOrNull()
+                                    posterTask.ensureUnlocked()
                                     if (bitmap != null) {
                                         posterStorage.shareableUri(bitmap, "submark_report_${start}_${end}")
                                     } else {
@@ -297,6 +297,7 @@ fun FinancialReportPosterScreen(
                                         putExtra(Intent.EXTRA_TEXT, shareText)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
+                                    posterTask.ensureUnlocked()
                                     runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                                 } else {
                                     snackbarHostState.showSnackbar(saveFailedMessage)

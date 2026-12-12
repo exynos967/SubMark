@@ -1,5 +1,6 @@
 package io.github.submark.feature.settings.ui.security
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,8 +38,10 @@ data class SecurityUiState(
 
 @HiltViewModel
 class SecuritySettingsViewModel @Inject constructor(
+    private val notifications: PrivateNotifications,
     @ApplicationContext private val context: Context,
     settings: SettingsRepository,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val controller: AppLockController,
     private val time: TimeProvider,
 ) : ViewModel() {
@@ -62,11 +65,29 @@ class SecuritySettingsViewModel @Inject constructor(
         availability.value = Biometrics.availability(context)
     }
 
+    private var task: kotlinx.coroutines.Job? = null
+    private var sequence = 0L
+
+    init {
+        viewModelScope.launch { session.state.collect { if (it) cancelFlow() } }
+    }
+
+    private fun beginWrite(id: Long): Boolean {
+        if (sequence != id || !session.unlocked) return false
+        flowState.update { it?.copy(persisting = true) }
+        return true
+    }
+
     fun startFlow(mode: PasscodeFlowMode) {
+        if (!session.unlocked || flowState.value?.persisting == true) return
+        cancelFlow()
         flowState.value = PasscodeFlowState(mode)
     }
 
     fun cancelFlow() {
+        if (flowState.value?.persisting == true) return
+        sequence++
+        task?.cancel()
         flowState.value = null
     }
 
@@ -84,6 +105,7 @@ class SecuritySettingsViewModel @Inject constructor(
     /** Called after the biometric prompt succeeded (enabling) or directly (disabling). */
     fun setBiometricEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (!session.unlocked) return@launch
             controller.setBiometricEnabled(enabled)
             if (enabled) snackbar.send(SnackbarMessage(UiText.res(R.string.settings_security_biometric_enabled)))
         }
@@ -109,9 +131,14 @@ class SecuritySettingsViewModel @Inject constructor(
 
     private fun verifyCurrent(state: PasscodeFlowState) {
         flowState.value = state.copy(busy = true)
-        viewModelScope.launch {
-            when (val result = controller.verify(state.entered)) {
+        val id = ++sequence
+        task = viewModelScope.launch {
+            if (!session.unlocked) return@launch
+            val result = controller.verify(state.entered)
+            if (sequence != id || !session.unlocked) return@launch
+            when (result) {
                 VerifyResult.Success -> if (state.mode == PasscodeFlowMode.REMOVE) {
+                    if (!beginWrite(id)) return@launch
                     controller.removePasscode()
                     flowState.value = null
                     snackbar.send(SnackbarMessage(UiText.res(R.string.settings_security_passcode_removed)))
@@ -130,8 +157,15 @@ class SecuritySettingsViewModel @Inject constructor(
     }
 
     private fun save(mode: PasscodeFlowMode, code: String) {
-        viewModelScope.launch {
-            controller.setPasscode(code)
+        val id = ++sequence
+        task = viewModelScope.launch {
+            controller.setPasscode(code) { beginWrite(id) }
+            if (sequence != id || flowState.value?.persisting != true) return@launch
+            if (mode == PasscodeFlowMode.SET) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    notifications.clearOnLockEnabled()
+                }
+            }
             flowState.value = null
             val msg = if (mode == PasscodeFlowMode.CHANGE) R.string.settings_security_passcode_changed else R.string.settings_security_passcode_set
             snackbar.send(SnackbarMessage(UiText.res(msg)))

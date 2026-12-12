@@ -44,7 +44,7 @@ class CycleLabelsTest {
 
     @Test fun `subscription aware label`() {
         val now = Instant.EPOCH
-        val base = Subscription(name = "x", price = BigDecimal.ONE, currencyCode = "USD", startDate = LocalDate.EPOCH, categoryId = "c", createdAt = now, updatedAt = now)
+        val base = Subscription(name = "x", price = BigDecimal.ONE, currencyCode = "USD", startDate = LocalDate.ofEpochDay(0), categoryId = "c", createdAt = now, updatedAt = now)
         assertThat(CycleLabels.label(base.copy(kind = SubscriptionKind.LIFETIME, billingCycle = null))).isEqualTo(UiText.res(R.string.ui_cycle_lifetime))
         assertThat(CycleLabels.label(base.copy(isSingleCycle = true))).isEqualTo(UiText.res(R.string.ui_cycle_single))
         assertThat(CycleLabels.label(base)).isEqualTo(UiText.res(R.string.ui_cycle_monthly))

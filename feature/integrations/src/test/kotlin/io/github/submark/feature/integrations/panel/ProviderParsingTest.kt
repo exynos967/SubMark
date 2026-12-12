@@ -14,6 +14,8 @@ import io.github.submark.feature.integrations.panel.data.service.SubscriptionUse
 import okhttp3.OkHttpClient
 import org.junit.Test
 import java.time.Instant
+import java.time.YearMonth
+import io.github.submark.feature.integrations.panel.data.SnapshotCodec
 
 /** Parsing tests use the documented/captured response samples recorded in each client's KDoc. */
 class ProviderParsingTest {
@@ -81,6 +83,33 @@ class ProviderParsingTest {
         val raw = """{"success": true, "data": {"id": 1, "username": "x"}}"""
         val error = runCatching { NewApiClient(http).parse(raw, now) }.exceptionOrNull()
         assertThat((error as? PanelFetchException)?.reason).isEqualTo(PanelErrorReason.PARSE)
+    }
+
+    @Test fun newApiRollbackAboveOriginalBaselineStartsANewPeriod() {
+        val month = YearMonth.of(2026, 12)
+        val client = NewApiClient(http)
+        fun sample(used: Long) = client.parse("""{"data":{"id":12,"used_quota":$used}}""", now)
+        val first = sample(500_000).withBaseline(null, month)
+        val peak = sample(5_000_000).withBaseline(first, month)
+        val rollback = sample(1_000_000).withBaseline(peak, month)
+        assertThat(rollback.monthStartUsedQuota).isEqualTo(1_000_000L)
+        assertThat(rollback.monthlyUsage(month)!!.signum()).isEqualTo(0)
+    }
+
+    @Test fun remainingOnlyResponsePreservesOnlySameAccountAndMonth() {
+        val month = YearMonth.of(2026, 12)
+        val client = NewApiClient(http)
+        val first = client.parse("""{"data":{"id":12,"used_quota":500000}}""", now).withBaseline(null, month)
+        val peak = first.copy(usedQuota = 5_000_000, usedAmount = "10.000000").withBaseline(first, month)
+        val missing = client.parse("""{"data":{"id":12,"quota":9000000}}""", now)
+        val carried = missing.withBaseline(peak, month)
+        val saved = SnapshotCodec.decodeBudget(SnapshotCodec.encodeBudget(carried))!!
+        assertThat(saved.usedQuota).isEqualTo(5_000_000L)
+        assertThat(saved.usedAmount).isEqualTo("10.000000")
+        assertThat(saved.monthStartUsedQuota).isEqualTo(500_000L)
+        assertThat(peak.copy(usedQuota = 6_000_000).withBaseline(saved, month).monthlyUsage(month)!!.toInt()).isEqualTo(11)
+        assertThat(missing.copy(accountId = "other").withBaseline(peak, month).usedQuota).isNull()
+        assertThat(missing.withBaseline(peak, month.plusMonths(1)).monthStartUsedQuota).isNull()
     }
 
     @Test

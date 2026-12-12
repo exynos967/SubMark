@@ -104,6 +104,7 @@ fun ArchiveScreen(
                         SubscriptionItemCard(
                             item = item,
                             list = state.listSettings,
+                            extras = state.extras,
                             today = state.today,
                             symbols = state.symbols,
                             dimmed = true,

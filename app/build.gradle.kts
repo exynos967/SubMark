@@ -16,6 +16,7 @@ fun signingValue(key: String, env: String): String? =
     System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(key)
 
 android {
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "io.github.submark"
 
     defaultConfig {
@@ -68,6 +69,11 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.okhttp.mockwebserver)
     implementation(project(":core:model"))
     implementation(project(":core:domain"))
     implementation(project(":core:data"))

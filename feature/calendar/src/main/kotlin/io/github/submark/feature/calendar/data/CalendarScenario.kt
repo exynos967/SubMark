@@ -45,8 +45,12 @@ data class CalendarScenario(
     fun goToday(): CalendarScenario =
         copy(anchorDate = today.withDayOfMonth(1), selectedDate = today)
 
-    fun jumpTo(date: LocalDate): CalendarScenario =
-        copy(anchorDate = date.withDayOfMonth(1), selectedDate = date)
+    fun jumpTo(date: LocalDate): CalendarScenario = select(date).copy(mode = CalendarMode.MONTH)
+
+    fun withToday(day: LocalDate): CalendarScenario =
+        if (selectedDate == today && anchorDate == today.withDayOfMonth(1)) {
+            copy(today = day).goToday()
+        } else copy(today = day)
 }
 
 fun TimelinePeriod.months(): Int = when (this) {

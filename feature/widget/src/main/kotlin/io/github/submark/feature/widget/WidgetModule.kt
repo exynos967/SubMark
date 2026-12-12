@@ -1,5 +1,7 @@
 package io.github.submark.feature.widget
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.Context
 import dagger.Module
 import dagger.Provides
@@ -22,11 +24,14 @@ class WidgetChangeListener @Inject constructor(
 
 /** On every launch: refresh widgets and keep the periodic rollover worker scheduled. */
 class WidgetAppStartListener @Inject constructor(
+    private val settings: io.github.submark.core.data.settings.SettingsRepository,
     @param:ApplicationContext private val context: Context,
 ) : AppStartListener {
     override suspend fun onAppStart() {
-        WidgetRefresher.updateAll(context)
-        WidgetRefreshWorker.schedule(context)
+        runCatching { WidgetRefreshWorker.schedule(context) }
+        settings.settings.map { it.security.hasPasscode }.distinctUntilChanged().collect {
+            WidgetRefresher.updateAll(context)
+        }
     }
 }
 

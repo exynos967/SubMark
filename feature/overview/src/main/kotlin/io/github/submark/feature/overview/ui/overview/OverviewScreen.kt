@@ -38,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import io.github.submark.core.ui.component.RateNotice
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -195,9 +196,10 @@ private fun OverviewScreen(
     uiState.markTarget?.let { target ->
         MarkPaidDialog(
             name = target.name,
-            amountText = formatMoney(target.amount, target.currencyCode, uiState.currencySymbols[target.currencyCode]),
+            amountText = target.amount?.let { formatMoney(it, target.currencyCode, uiState.currencySymbols[target.currencyCode]) }
+                ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
             dueDate = target.dueDate,
-            today = LocalDate.now(),
+            today = uiState.today,
             onConfirm = onConfirmMarkPaid,
             onDismiss = onDismissMarkPaid,
         )
@@ -349,7 +351,7 @@ internal fun OccurrenceRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(enabled = onMarkPaid != null) { onMarkPaid?.invoke() }
+            .clickable(enabled = occ.canMarkPaid && onMarkPaid != null) { onMarkPaid?.invoke() }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -416,14 +418,14 @@ internal fun OccurrenceRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
-            }
+            } ?: Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
             Text(
                 text = DateLabels.formatDate(occ.date, FormatStyle.MEDIUM),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!occ.paid && onMarkPaid != null) {
+        if (occ.canMarkPaid && onMarkPaid != null) {
             Spacer(Modifier.width(8.dp))
             Icon(
                 Icons.Rounded.CheckCircle,
@@ -464,6 +466,14 @@ private fun ModernBody(
         item {
             Spacer(Modifier.height(4.dp))
             SpendingModeSelector(selected = mode, onSelect = onSpendingModeSelect, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+
+        if (uiState.unconvertedCount > 0 || uiState.estimatedCount > 0) {
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    RateNotice(uiState.unconvertedCount, uiState.estimatedCount)
+                }
+            }
         }
 
         // Welcome / empty

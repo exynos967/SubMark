@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.list
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -283,8 +285,8 @@ private fun segmentLabel(segment: ListSegment): String = stringResource(
 
 @Composable
 private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionListActions) {
-    var sortOpen by remember { mutableStateOf(false) }
-    var moreOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
+    var moreOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
     SubMarkTopAppBar(
         title = stringResource(R.string.subscriptions_list_title),
         actions = {
@@ -297,7 +299,7 @@ private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionList
                 IconButton(onClick = { sortOpen = true }) {
                     Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = stringResource(R.string.subscriptions_list_sort))
                 }
-                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = sortOpen && !LocalAppLocked.current, onDismissRequest = { sortOpen = false }) {
                     SortField.entries.forEach { field ->
                         SortDirection.entries.forEach { direction ->
                             val selected = field == state.sortField && direction == state.sortDirection
@@ -324,7 +326,7 @@ private fun ListTopBar(state: SubscriptionListUiState, actions: SubscriptionList
                 IconButton(onClick = { moreOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.subscriptions_list_more))
                 }
-                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = moreOpen && !LocalAppLocked.current, onDismissRequest = { moreOpen = false }) {
                     MenuEntry(R.string.subscriptions_list_manage_categories, Icons.Rounded.Category) {
                         moreOpen = false
                         actions.onNavigate(CategoryManagementRoute)
@@ -385,6 +387,10 @@ private fun SummaryStrip(state: SubscriptionListUiState) {
                     )
                 }
             }
+            state.iapSummary.forEach { (code, amount) ->
+                Text(stringResource(R.string.subscriptions_iap_total, formatMoney(amount, code, state.symbols[code])))
+            }
+            if (s.shareRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_rate_missing))
             if (s.missingRateCodes.isNotEmpty()) {
                 Text(
                     stringResource(R.string.subscriptions_list_summary_missing_rates, s.missingRateCodes.sorted().joinToString()),
@@ -515,13 +521,15 @@ private fun FolderCard(entry: FolderEntry, state: SubscriptionListUiState, onCli
 
 @Composable
 private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState, actions: SubscriptionListActions, grid: Boolean) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
+    val isUnlocked = io.github.submark.core.ui.component.LocalIsUnlocked.current
     val clipboard = LocalClipboardManager.current
     val sub = item.subscription
     Box {
         SubscriptionItemCard(
             item = item,
             list = state.listSettings,
+            extras = state.extras,
             today = state.today,
             symbols = state.symbols,
             variant = if (grid) SubscriptionCardVariant.GRID else SubscriptionCardVariant.LIST,
@@ -529,7 +537,7 @@ private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState,
             onClick = { actions.onOpen(item) },
             onLongClick = { menuOpen = true },
         )
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        if (!LocalAppLocked.current) DropdownMenu(expanded = menuOpen && !LocalAppLocked.current, onDismissRequest = { menuOpen = false }) {
             if (SubscriptionCardModel.isMarkable(sub)) {
                 MenuEntry(R.string.subscriptions_list_action_mark_paid, Icons.Rounded.TaskAlt) {
                     menuOpen = false
@@ -557,8 +565,10 @@ private fun CardWithMenu(item: SubscriptionItem, state: SubscriptionListUiState,
             if (state.listSettings.showCopyNotesButton && !note.isNullOrBlank()) {
                 MenuEntry(R.string.subscriptions_list_action_copy_note, Icons.Rounded.ContentCopy) {
                     menuOpen = false
-                    clipboard.setText(AnnotatedString(note))
-                    actions.onNoteCopied()
+                    if (isUnlocked()) {
+                        clipboard.setText(AnnotatedString(note))
+                        actions.onNoteCopied()
+                    }
                 }
             }
             HorizontalDivider()
@@ -586,7 +596,8 @@ private fun ListDialogs(state: SubscriptionListUiState, actions: SubscriptionLis
             } else {
                 MarkPaidDialog(
                     name = sub.name,
-                    amountText = formatMoney(dialog.item.ownPrice, sub.currencyCode, state.symbols[sub.currencyCode]),
+                    amountText = dialog.item.ownPrice?.let { formatMoney(it, sub.currencyCode, state.symbols[sub.currencyCode]) }
+                        ?: stringResource(io.github.submark.core.ui.R.string.ui_rate_missing),
                     dueDate = due,
                     today = state.today,
                     onConfirm = { actions.onMarkPaid(dialog.item, it) },
@@ -619,7 +630,8 @@ private fun ListDialogs(state: SubscriptionListUiState, actions: SubscriptionLis
 internal fun DeleteDialog(dialog: ListDialog.Delete, actions: SubscriptionListActions) {
     val item = dialog.item
     val childCount = if (item.subscription.bundleRole == BundleRole.MAIN) item.children.size else 0
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = actions.onDismissDialog,
         icon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text(stringResource(R.string.subscriptions_list_delete_title, item.subscription.name)) },

@@ -12,6 +12,7 @@ import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.PaymentSource
 import io.github.submark.core.model.Subscription
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,11 +28,18 @@ import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
 
+data class ReportPayment(val payment: PaymentRecord, val converted: BigDecimal?)
+
 data class ReportMonth(
     val yearMonth: YearMonth,
-    val payments: List<PaymentRecord>,
-    val subtotal: BigDecimal,
+    val payments: List<ReportPayment>,
+    val subtotal: BigDecimal?,
 )
+
+internal fun reportMonth(month: YearMonth, rows: List<ReportPayment>): ReportMonth {
+    val subtotal = if (rows.any { it.converted == null }) null else rows.sumOf { requireNotNull(it.converted) }
+    return ReportMonth(month, rows.sortedBy { it.payment.paymentDate }, subtotal)
+}
 
 data class ReportUiState(
     val loading: Boolean = true,
@@ -47,15 +55,15 @@ data class ReportUiState(
     val periodStart: LocalDate? = null,
     val periodEnd: LocalDate? = null,
     val periodValid: Boolean = true,
-    val total: BigDecimal = BigDecimal.ZERO,
+    val total: BigDecimal? = BigDecimal.ZERO,
     val expenseMonths: Int = 0,
     val paymentCount: Int = 0,
-    val averagePayment: BigDecimal = BigDecimal.ZERO,
+    val averagePayment: BigDecimal? = BigDecimal.ZERO,
     val months: List<ReportMonth> = emptyList(),
     val subscriptionNames: Map<String, String> = emptyMap(),
     val defaultCurrencyCode: String = "USD",
     val currencySymbols: Map<String, String> = emptyMap(),
-    val generatedDate: LocalDate? = null,
+    val generatedDate: LocalDate,
 )
 
 enum class PeriodKind { MONTH, RANGE }
@@ -70,48 +78,41 @@ class FinancialReportPosterViewModel @Inject constructor(
     private val time: TimeProvider,
 ) : ViewModel() {
 
-    private val today = time.today()
-    private val periodFlow = MutableStateFlow<Pair<LocalDate, LocalDate>>(
-        YearMonth.from(today).atDay(1) to YearMonth.from(today).atEndOfMonth(),
-    )
+    private val periodFlow = MutableStateFlow<Pair<LocalDate, LocalDate>?>(null)
 
-    val uiState: StateFlow<ReportUiState> = combine(settings.settings, periodFlow) { s, period ->
-        s to period
-    }
-        .flatMapLatest { (s, period) ->
-            val (start, end) = period
+    val uiState: StateFlow<ReportUiState> = combine(settings.settings, periodFlow, time.todayFlow(), ::Triple)
+        .flatMapLatest { (s, period, today) ->
+            val (start, end) = period ?: (today.withDayOfMonth(1) to YearMonth.from(today).atEndOfMonth())
             combine(
                 payments.observeBetween(start, end),
                 subscriptions.observeAll(),
                 currencies.observeCurrencies(),
             ) { pays, subs, curs ->
-                buildState(s, start, end, pays, subs.associateBy { it.id }, curs.associate { it.code to it.symbol })
+                buildState(s, today, start, end, pays, subs.associateBy { it.id }, curs.associate { it.code to it.symbol })
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportUiState())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportUiState(generatedDate = time.today()))
 
     private suspend fun buildState(
         s: io.github.submark.core.data.settings.AppSettings,
+        today: LocalDate,
         start: LocalDate,
         end: LocalDate,
         allPays: List<PaymentRecord>,
         subsById: Map<String, Subscription>,
         symbols: Map<String, String>,
     ): ReportUiState {
-        val relevant = allPays.filter { it.status == PaymentStatus.SUCCESS || it.status == PaymentStatus.PENDING }
+        val relevant = allPays.filter { it.source != PaymentSource.BUNDLE_SYNC && (it.status == PaymentStatus.SUCCESS || it.status == PaymentStatus.PENDING) }
         val names = subsById.values.associate { it.id to it.name }
 
-        // Group by month, converted to default currency at payment-date historical rates handled
-        // by caller display; sums stay in the payment's own currency unless convertible.
         val defaultCode = s.money.defaultCurrencyCode
         val byMonth = relevant.groupBy { YearMonth.from(it.paymentDate) }.toSortedMap()
         val months = byMonth.map { (ym, list) ->
-            val subtotal = list.fold(BigDecimal.ZERO) { a, p -> a + convertSafe(p, defaultCode) }
-            ReportMonth(ym, list.sortedBy { it.paymentDate }, subtotal)
+            reportMonth(ym, list.map { ReportPayment(it, convertSafe(it, defaultCode)) })
         }
-        val total = months.fold(BigDecimal.ZERO) { a, m -> a + m.subtotal }
+        val total = if (months.any { it.subtotal == null }) null else months.sumOf { requireNotNull(it.subtotal) }
         val count = relevant.size
-        val average = if (count > 0) total.divide(BigDecimal(count), 2, RoundingMode.HALF_UP) else BigDecimal.ZERO
+        val average = if (count > 0) total?.divide(BigDecimal(count), 2, RoundingMode.HALF_UP) else BigDecimal.ZERO
         val valid = !end.isBefore(start) && start != end
 
         return ReportUiState(
@@ -129,7 +130,7 @@ class FinancialReportPosterViewModel @Inject constructor(
             periodEnd = end,
             periodValid = valid,
             total = total,
-            expenseMonths = months.count { it.subtotal.signum() > 0 },
+            expenseMonths = months.count { month -> month.payments.any { it.payment.amount.signum() > 0 } },
             paymentCount = count,
             averagePayment = average,
             months = months,
@@ -140,10 +141,10 @@ class FinancialReportPosterViewModel @Inject constructor(
         )
     }
 
-    private suspend fun convertSafe(p: PaymentRecord, defaultCode: String): BigDecimal {
+    private suspend fun convertSafe(p: PaymentRecord, defaultCode: String): BigDecimal? {
         if (p.currencyCode == defaultCode) return p.amount
         val converter = currencies.historicalConverter(p.paymentDate)
-        return converter.convert(p.amount, p.currencyCode, defaultCode) ?: BigDecimal.ZERO
+        return converter.convert(p.amount, p.currencyCode, defaultCode)
     }
 
     fun setMonth(month: YearMonth) {

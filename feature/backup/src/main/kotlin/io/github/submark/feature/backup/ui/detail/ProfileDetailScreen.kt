@@ -1,5 +1,7 @@
 package io.github.submark.feature.backup.ui.detail
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -224,7 +226,8 @@ private fun JobRow(job: BackupJob, dateFormat: DateFormat) {
 
 @Composable
 private fun RestoreModePicker(onSelect: (RestoreMode) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_mode_title)) },
         text = {
@@ -250,7 +253,8 @@ private fun RestoreModePicker(onSelect: (RestoreMode) -> Unit, onDismiss: () -> 
 @Composable
 private fun PasswordPromptDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     var value by remember { mutableStateOf("") }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_detail_enc_prompt_title)) },
         text = {

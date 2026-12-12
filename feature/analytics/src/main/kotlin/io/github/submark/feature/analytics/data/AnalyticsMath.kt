@@ -1,6 +1,12 @@
 package io.github.submark.feature.analytics.data
 
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.domain.ExpenseRates
+import io.github.submark.core.domain.ConvertedTotal
+import io.github.submark.core.domain.convertedTotal
+import java.time.Instant
+import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.PaymentRecord
+import io.github.submark.core.model.isExpense
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -65,7 +71,7 @@ enum class HeatLevel(val level: Int) { NONE(0), LOW(1), MEDIUM(2), HIGH(3) }
 data class HeatmapCell(
     val date: LocalDate,
     val count: Int,
-    val amount: BigDecimal,
+    val total: ConvertedTotal,
     val level: HeatLevel,
 )
 
@@ -74,16 +80,23 @@ fun yearHeatmapDays(today: LocalDate): Int =
     ChronoUnit.DAYS.between(today.minusWeeks(52).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)), today).toInt() + 1
 
 /** [days] cells ending at [today]; value = number of payments that day. Levels relative to the max count. */
-fun heatmap(payments: List<PaidAmount>, today: LocalDate, days: Int = 30): List<HeatmapCell> {
+fun heatmap(
+    payments: List<PaidAmount>,
+    today: LocalDate,
+    days: Int = 30,
+    missingDates: List<LocalDate> = emptyList(),
+): List<HeatmapCell> {
+    val missing = missingDates.groupingBy { it }.eachCount()
     val start = today.minusDays(days.toLong() - 1)
     val byDate = payments.filter { it.date in start..today }.groupBy { it.date }
     val cells = (0 until days).map { offset ->
         val date = start.plusDays(offset.toLong())
         val dayPayments = byDate[date].orEmpty()
+        val unknown = missing.getOrDefault(date, 0)
         HeatmapCell(
             date = date,
-            count = dayPayments.size,
-            amount = dayPayments.fold(BigDecimal.ZERO) { a, b -> a + b.amount },
+            count = dayPayments.size + unknown,
+            total = convertedTotal(dayPayments.map { it.amount }, unknown),
             level = HeatLevel.NONE,
         )
     }
@@ -173,16 +186,26 @@ fun radarMetrics(perCategory: List<CategoryTotal>): RadarMetrics {
 
 // ---------------- Per-subscription lifecycle ----------------
 
-data class PaymentPoint(val date: LocalDate, val amount: BigDecimal)
+data class PaymentPoint(
+    val date: LocalDate,
+    val amount: BigDecimal?,
+    val kind: PaymentKind = PaymentKind.REGULAR,
+    val createdAt: Instant = Instant.EPOCH,
+)
+
+fun paymentPoints(records: List<PaymentRecord>, rates: ExpenseRates): List<PaymentPoint> =
+    records.filter { it.isExpense }.map { PaymentPoint(it.paymentDate, rates.amount(it), it.kind, it.createdAt) }
 
 data class LifecycleNumbers(
     val subscribedDays: Long,
     val completedCycles: Int,
     val daysToNext: Long?,
-    val theoryTotal: BigDecimal,
-    val actualTotal: BigDecimal,
-    val actualDaily: BigDecimal,
-    val actualMonthly: BigDecimal,
+    val theoryTotal: BigDecimal?,
+    val paymentCount: Int,
+    val convertedCount: Int,
+    val actualTotal: BigDecimal?,
+    val actualDaily: BigDecimal?,
+    val actualMonthly: BigDecimal?,
     val highest: BigDecimal?,
     val lowest: BigDecimal?,
     val averagePayment: BigDecimal?,
@@ -199,26 +222,28 @@ fun lifecycleNumbers(
     payments: List<PaymentPoint>,
     startDate: LocalDate,
     today: LocalDate,
-    price: BigDecimal,
+    price: BigDecimal?,
     nextPaymentDate: LocalDate?,
 ): LifecycleNumbers {
-    val sorted = payments.sortedBy { it.date }
+    val sorted = payments.sortedWith(compareBy<PaymentPoint> { it.date }.thenBy { it.createdAt }).mapNotNull { it.amount }
     val days = (today.toEpochDay() - startDate.toEpochDay()).coerceAtLeast(0)
-    val completedCycles = sorted.size
+    val completedCycles = payments.count { it.kind == PaymentKind.REGULAR }
     val daysToNext = nextPaymentDate?.let { (it.toEpochDay() - today.toEpochDay()) }
-    val theoryTotal = price.multiply(BigDecimal(completedCycles))
-    val actualTotal = sorted.fold(BigDecimal.ZERO) { a, b -> a + b.amount }
-    val actualDaily = if (days > 0) actualTotal.divide(BigDecimal(days), MC) else actualTotal
-    val actualMonthly = actualDaily.multiply(BigDecimal("30.436875"), MC)
-    val highest = sorted.maxByOrNull { it.amount }?.amount
-    val lowest = sorted.minByOrNull { it.amount }?.amount
-    val avg = if (sorted.isNotEmpty()) actualTotal.divide(BigDecimal(sorted.size), MC) else null
-    val lastChange = if (sorted.size >= 2) sorted.last().amount - sorted[sorted.size - 2].amount else null
+    val theoryTotal = price?.multiply(BigDecimal(completedCycles))
+    val actualTotal = convertedTotal(sorted, payments.size - sorted.size).amount
+    val actualDaily = if (days > 0) actualTotal?.divide(BigDecimal(days), MC) else actualTotal
+    val actualMonthly = actualDaily?.multiply(BigDecimal("30.436875"), MC)
+    val highest = sorted.maxOrNull()
+    val lowest = sorted.minOrNull()
+    val avg = if (sorted.isNotEmpty()) actualTotal?.divide(BigDecimal(sorted.size), MC) else null
+    val lastChange = if (sorted.size >= 2) sorted.last() - sorted[sorted.size - 2] else null
     return LifecycleNumbers(
         subscribedDays = days,
         completedCycles = completedCycles,
         daysToNext = daysToNext,
         theoryTotal = theoryTotal,
+        paymentCount = payments.size,
+        convertedCount = sorted.size,
         actualTotal = actualTotal,
         actualDaily = actualDaily,
         actualMonthly = actualMonthly,

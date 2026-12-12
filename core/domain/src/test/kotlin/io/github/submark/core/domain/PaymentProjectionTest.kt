@@ -2,6 +2,7 @@ package io.github.submark.core.domain
 
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.model.BillingCycle
+import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
@@ -42,6 +43,57 @@ class PaymentProjectionTest {
         subscriptionId = subId, amount = amount, currencyCode = "USD", paymentDate = date,
         status = PaymentStatus.SUCCESS, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
+
+    @Test fun onlyCurrentUnpaidNonTrialCanBeMarked() {
+        val sub = sub(next = today)
+        val due = PaymentOccurrence(sub, today, sub.price, scheduled = true)
+        assertThat(due.canMarkPaid).isTrue()
+        assertThat(due.copy(date = today.plusWeeks(1)).canMarkPaid).isFalse()
+        assertThat(due.copy(payment = payment(sub.id, today)).canMarkPaid).isFalse()
+        assertThat(due.copy(subscription = sub.copy(renewalType = io.github.submark.core.model.RenewalType.TRIAL)).canMarkPaid).isFalse()
+    }
+
+    @Test fun comingUpCrossesYearBoundaryWithoutIncreasingPeriodTotal() {
+        val end = LocalDate.of(2026, 12, 31)
+        val due = end.plusDays(7)
+        val report = PaymentProjection.project(
+            listOf(sub(next = due)), emptyList(), end, PaymentProjection.windowEnd(end, end), end, "USD", identity,
+        )
+        assertThat(PaymentProjection.comingUp(report, end).single().date).isEqualTo(due)
+        assertThat(report.between(end.withDayOfYear(1), end).scheduled).isEqualTo(BigDecimal.ZERO)
+        assertThat(PaymentProjection.windowEnd(end, today)).isEqualTo(end)
+    }
+
+    @Test fun historicalPaidAndCurrentForecastUseDifferentRates() {
+        val sub = sub(next = today.plusDays(1), price = BigDecimal.TEN)
+        val report = PaymentProjection.project(
+            listOf(sub), listOf(payment(sub.id, today, BigDecimal.TEN)), today, today.plusDays(1), today,
+            "CNY", CurrencyConverter(mapOf("CNY" to BigDecimal("8"))),
+            paidAmount = { CurrencyConverter(mapOf("CNY" to BigDecimal("7"))).convert(it.amount, it.currencyCode, "CNY") },
+        )
+        assertThat(report.paid).isEqualToIgnoringScale(BigDecimal("70"))
+        assertThat(report.scheduled).isEqualToIgnoringScale(BigDecimal("80"))
+    }
+
+    @Test fun recentFiveAreOrderedByDayThenCreationTime() {
+        val records = (1L..6L).map {
+            payment("s1", if (it == 6L) today.minusDays(1) else today).copy(createdAt = Instant.ofEpochSecond(it))
+        }
+        val report = PaymentProjection.project(listOf(sub()), records, today.minusWeeks(1), today, today, "USD", identity)
+        assertThat(PaymentProjection.recentPaid(report, today).take(5).map { it.payment?.createdAt?.epochSecond })
+            .containsExactly(5L, 4L, 3L, 2L, 1L).inOrder()
+    }
+
+    @Test fun budgetKeepsExactPercentAndClampsOnlyTheBar() {
+        val budget = BigDecimal("1000")
+        val normal = budgetUsage(BigDecimal("530"), budget)
+        assertThat(normal.percent.toPlainString()).isEqualTo("53")
+        assertThat(normal.progress).isEqualTo(0.53f)
+        val large = budgetUsage(BigDecimal("30000000000"), budget)
+        assertThat(large.percent.toPlainString()).isEqualTo("3000000000")
+        assertThat(large.progress).isEqualTo(1f)
+        assertThat(budgetUsage(BigDecimal("-10"), budget).progress).isEqualTo(0f)
+    }
 
     // ---- Occurrence projection ----
 
@@ -294,5 +346,36 @@ class PaymentProjectionTest {
         )
         val list = PaymentProjection.comingUp(report, today)
         assertThat(list.map { it.subscription.id }).containsExactly("late")
+    }
+
+    @Test fun onlyRegularPaymentSettlesSameDayDue() {
+        val s = sub(anchor = today, next = today)
+        val extras = listOf(PaymentKind.IN_APP_PURCHASE, PaymentKind.EXTENSION).map { payment(s.id, today).copy(kind = it) }
+        fun day(records: List<PaymentRecord>) = PaymentProjection.project(listOf(s), records, today, today, today, "USD", identity).byDate
+            .getValue(today)
+        assertThat(day(extras)).hasSize(3)
+        assertThat(day(extras).count { it.scheduled && !it.paid }).isEqualTo(1)
+        assertThat(day(extras + payment(s.id, today)).all { it.paid }).isTrue()
+    }
+
+    @Test fun independentChildPaymentsCountRegardlessOfVisibility() {
+        val child = sub(id = "child", parentId = "main", next = null)
+        val own = payment(child.id, today)
+        val sync = own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        for (show in listOf(false, true)) {
+            val report = PaymentProjection.project(listOf(child), listOf(own, sync), today, today, today, "USD", identity, includeChildren = show)
+            assertThat(report.paid).isEqualTo(own.amount)
+            assertThat(report.byDate.getValue(today).single().payment).isEqualTo(own)
+        }
+    }
+
+    @Test fun missingShareIsNeitherFreeNorTheFullSubscriptionPrice() {
+        val shared = sub(anchor = today, next = today).copy(isShared = true)
+        fun due(share: BigDecimal?) = PaymentProjection.project(
+            listOf(shared), emptyList(), today, today, today, "USD", identity, mapOf(shared.id to share),
+        ).byDate.getValue(today).single()
+        assertThat(due(null).amount).isNull()
+        assertThat(due(BigDecimal.ZERO).amount).isEqualTo(BigDecimal.ZERO)
+        assertThat(due(BigDecimal.ONE).amount).isEqualTo(BigDecimal.ONE)
     }
 }

@@ -156,6 +156,7 @@ data class BackupJob(
 
 object SecretKeys {
     fun apiBudget(id: String) = "api_budget:$id"
+    fun serviceUrl(id: String) = "service_url:$id"
     fun servicePassword(id: String) = "service_password:$id"
     fun serviceApiKey(id: String) = "service_api_key:$id"
     fun webDavPassword(id: String) = "webdav_password:$id"

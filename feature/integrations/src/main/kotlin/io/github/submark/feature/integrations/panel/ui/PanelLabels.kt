@@ -25,6 +25,7 @@ fun PanelErrorReason.messageRes(): Int = when (this) {
     PanelErrorReason.RATE_LIMITED -> R.string.panel_error_rate_limited
     PanelErrorReason.NOT_FOUND -> R.string.panel_error_not_found
     PanelErrorReason.SERVER_ERROR -> R.string.panel_error_server
+    PanelErrorReason.TOO_LARGE -> R.string.integrations_error_too_large
     PanelErrorReason.TIMEOUT -> R.string.panel_error_timeout
     PanelErrorReason.NETWORK -> R.string.panel_error_network
     PanelErrorReason.PARSE -> R.string.panel_error_parse

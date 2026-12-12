@@ -1,5 +1,6 @@
 package io.github.submark.feature.money.ui.paymentmethod
 
+import io.github.submark.core.ui.component.LocalAppLocked
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -198,7 +199,7 @@ private fun MethodRow(
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(LocalAppLocked.current) { mutableStateOf(false) }
     SectionCard(contentPadding = PaddingValues(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -219,7 +220,7 @@ private fun MethodRow(
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.money_more_actions_for, method.localizedName()))
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!LocalAppLocked.current) DropdownMenu(expanded = menu && !LocalAppLocked.current, onDismissRequest = { menu = false }) {
                         onEdit?.let { action ->
                             DropdownMenuItem(text = { Text(stringResource(CoreR.string.ui_action_edit)) }, onClick = { menu = false; action() })
                         }

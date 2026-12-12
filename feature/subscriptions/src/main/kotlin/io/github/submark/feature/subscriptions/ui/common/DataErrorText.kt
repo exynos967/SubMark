@@ -15,6 +15,7 @@ fun DataError.toUiText(): UiText = when (this) {
     is DataError.RateUnavailable -> UiText.res(R.string.subscriptions_error_rate_unavailable, currencyCode)
     is DataError.UnsupportedCurrency -> UiText.res(R.string.subscriptions_error_unsupported_currency, currencyCode)
     DataError.Stale -> UiText.res(R.string.subscriptions_error_stale)
+    is DataError.Storage -> io.github.submark.core.ui.format.UiText.res(io.github.submark.core.ui.R.string.ui_error_title)
     is DataError.Network -> UiText.res(R.string.subscriptions_error_network)
 }
 
@@ -64,6 +65,8 @@ fun InvalidReason.toUiText(): UiText = UiText.res(
         InvalidReason.PERCENT_OUT_OF_RANGE,
         InvalidReason.UNSUPPORTED_EXPORT_VERSION,
         InvalidReason.MALFORMED_EXPORT,
+        InvalidReason.PAYLOAD_TOO_LARGE,
+        InvalidReason.MISSING_PHOTO,
         -> R.string.subscriptions_error_generic_invalid
         InvalidReason.NOT_SYSTEM -> R.string.subscriptions_error_not_system
     },

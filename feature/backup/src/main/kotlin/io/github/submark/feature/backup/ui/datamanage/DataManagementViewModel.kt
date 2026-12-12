@@ -8,10 +8,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.submark.core.data.backup.DataResetService
 import io.github.submark.core.data.backup.ExportService
+import io.github.submark.core.data.backup.RESTORE_STAGING_DIR
 import io.github.submark.core.data.currency.CurrencyRepository
-import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
-import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
@@ -19,6 +18,9 @@ import io.github.submark.core.ui.format.UiText
 import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.backup.R
 import io.github.submark.feature.backup.data.ExportImport
+import io.github.submark.feature.backup.data.MissingPhotoException
+import io.github.submark.feature.backup.data.PayloadTooLargeException
+import io.github.submark.feature.backup.ui.common.backupErrorText
 import io.github.submark.feature.backup.data.MemberCleanupService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -49,6 +51,7 @@ data class DataManagementUiState(
 class DataManagementViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val export: ExportService,
     private val reset: DataResetService,
     private val currencies: CurrencyRepository,
@@ -97,18 +100,26 @@ class DataManagementViewModel @Inject constructor(
 
     /** SAF CreateDocument returned a target; write the bundle (JSON or ZIP when photos exist). */
     fun exportTo(uri: Uri) {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            val ok = runCatching {
+            val failure = runCatching {
                 withContext(Dispatchers.IO) {
+                    check(session.unlocked)
                     val bundle = export.export()
+                    check(session.unlocked)
                     val stream = context.contentResolver.openOutputStream(uri) ?: error("no stream")
-                    ExportImport.write(export, bundle, photosDir(), stream)
+                    stream.use { ExportImport.write(export, bundle, photosDir(), it) }
                 }
-            }.isSuccess
+            }.exceptionOrNull()
             _ephemeral.value = _ephemeral.value.copy(busy = false)
-            snack(UiText.res(if (ok) R.string.backup_export_done else R.string.backup_export_failed))
+            snack(UiText.res(when (failure) {
+                null -> R.string.backup_export_done
+                is PayloadTooLargeException -> R.string.backup_error_too_large
+                is MissingPhotoException -> R.string.backup_error_missing_photo
+                is kotlinx.coroutines.CancellationException -> throw failure
+                else -> R.string.backup_export_failed
+            }))
         }
     }
 
@@ -118,10 +129,10 @@ class DataManagementViewModel @Inject constructor(
 
     /** SAF OpenDocument returned a source; read + validate, then ask the UI for the restore mode. */
     fun importFrom(uri: Uri) {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            val stream = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() }
+            val stream = withContext(Dispatchers.IO) { runCatching { if (session.unlocked) context.contentResolver.openInputStream(uri) else null }.getOrNull() }
             if (stream == null) {
                 _ephemeral.value = _ephemeral.value.copy(busy = false)
                 snack(UiText.res(R.string.backup_import_file_failed))
@@ -130,7 +141,7 @@ class DataManagementViewModel @Inject constructor(
             when (val read = ExportImport.read(export, stream)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
-                    snack(importErrorText(read.error))
+                    snack(read.error.backupErrorText())
                 }
                 is DataResult.Success -> {
                     pendingDocument = read.value
@@ -142,22 +153,19 @@ class DataManagementViewModel @Inject constructor(
 
     /** Mode chosen (MERGE/REPLACE_MATCHING without confirm, or EXACT after the destructive dialog). */
     fun confirmImport(mode: RestoreMode) {
+        if (!session.unlocked) return
         val doc = pendingDocument ?: return
         _ephemeral.value = _ephemeral.value.copy(importing = false, busy = true)
         viewModelScope.launch {
-            // Restore any photos the archive brought; the DB import below links them.
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val dir = File(context.filesDir, "photos").apply { mkdirs() }
-                    doc.photos.forEach { (name, bytes) ->
-                        if (ExportImport.isSafeFileName(name)) File(dir, name).writeBytes(bytes)
-                    }
-                }
+            if (!session.unlocked) {
+                cancelImport()
+                _ephemeral.value = _ephemeral.value.copy(busy = false)
+                return@launch
             }
-            when (val imported = export.import(doc.bundle, mode)) {
+            when (val imported = export.import(doc.bundle, mode, doc.photos)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
-                    snack(importErrorText(imported.error))
+                    snack(imported.error.backupErrorText())
                 }
                 is DataResult.Success -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false, importResult = imported.value)
@@ -175,15 +183,6 @@ class DataManagementViewModel @Inject constructor(
 
     fun dismissImportResult() {
         _ephemeral.value = _ephemeral.value.copy(importResult = null)
-    }
-
-    private fun importErrorText(error: DataError): UiText = when (error) {
-        is DataError.Invalid -> when (error.reason) {
-            InvalidReason.MALFORMED_EXPORT -> UiText.res(R.string.backup_import_malformed)
-            InvalidReason.UNSUPPORTED_EXPORT_VERSION -> UiText.res(R.string.backup_import_unsupported)
-            else -> UiText.res(R.string.backup_import_failed)
-        }
-        else -> UiText.res(R.string.backup_import_failed)
     }
 
     // ---------------------------------------------------------------- cleanup
@@ -212,26 +211,33 @@ class DataManagementViewModel @Inject constructor(
     // ---------------------------------------------------------------- danger zone
 
     fun clearAllData() {
-        if (_ephemeral.value.busy) return
+        if (!session.unlocked || _ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            runCatching {
-                reset.clearAll()
-                withContext(Dispatchers.IO) {
-                    photosDir().deleteRecursively()
-                    iconsDir().deleteRecursively()
-                    File(context.filesDir, io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR).deleteRecursively()
-                }
+            val cleared = session.unlocked && reset.clearAll().isSuccess && withContext(Dispatchers.IO) {
+                clearBackupFiles(context.filesDir)
             }
             _ephemeral.value = _ephemeral.value.copy(busy = false)
-            snack(UiText.res(R.string.backup_clear_all_done))
+            snack(UiText.res(if (cleared) R.string.backup_clear_all_done else R.string.backup_clear_all_failed))
         }
     }
 
     private fun photosDir(): File = File(context.filesDir, "photos")
-    private fun iconsDir(): File = File(context.filesDir, io.github.submark.core.ui.icon.ICON_DIR)
 
     private fun snack(text: UiText) {
         viewModelScope.launch { snackbar.send(SnackbarMessage(text)) }
     }
+}
+
+internal fun clearBackupFiles(filesDir: File): Boolean = try {
+    val names = listOf(
+        "photos", io.github.submark.core.ui.icon.ICON_DIR,
+        io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR, RESTORE_STAGING_DIR,
+    )
+    names.map { name ->
+        val dir = File(filesDir, name)
+        if (java.nio.file.Files.isSymbolicLink(dir.toPath())) dir.delete() else dir.deleteRecursively()
+    }.all { it }
+} catch (_: SecurityException) {
+    false
 }

@@ -1,5 +1,7 @@
 package io.github.submark.feature.money.ui.addpayment
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -153,7 +155,8 @@ fun AddPaymentScreen(
     }
 
     state.error?.let { error ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = onDismissError,
             title = { Text(stringResource(R.string.money_add_save_failed)) },
             text = { Text(error.asString()) },
@@ -297,7 +300,7 @@ private fun DateAdjustmentSection(
             enabled = success,
         )
         if (f.adjustDates && success) {
-            SegmentedTabs(
+            if (!sub.isSingleCycle) SegmentedTabs(
                 items = listOf(DateAdjustmentMode.END_DATE, DateAdjustmentMode.NEXT_BILLING),
                 selected = f.adjustmentMode,
                 onSelect = onAdjustmentMode,
@@ -453,7 +456,8 @@ private fun SaveResultDialog(outcome: AddPaymentOutcome, state: AddPaymentUiStat
         if (outcome.reactivated) add(stringResource(R.string.money_add_result_reactivated))
         if (outcome.walletCharged) add(stringResource(R.string.money_add_result_wallet))
     }
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.money_add_result_title), fontWeight = FontWeight.SemiBold) },
         text = { Text(lines.joinToString("\n")) },

@@ -28,19 +28,25 @@ interface SubscriptionDao : BaseDao<Subscription> {
 
     /** Active recurring subscriptions with a due date on or before [date]; drives auto-mark and expiry. */
     @Query(
-        """SELECT * FROM subscriptions WHERE status = 'ACTIVE' AND kind = 'REGULAR'
+        """SELECT id FROM subscriptions WHERE status = 'ACTIVE' AND kind = 'REGULAR'
            AND nextPaymentDate IS NOT NULL AND nextPaymentDate <= :date""",
     )
-    suspend fun getActiveDueOnOrBefore(date: LocalDate): List<Subscription>
+    suspend fun getActiveDueOnOrBefore(date: LocalDate): List<String>
 
-    @Query("SELECT * FROM subscriptions WHERE status = 'ACTIVE' AND endDate IS NOT NULL AND endDate < :today")
-    suspend fun getActiveExpired(today: LocalDate): List<Subscription>
+    @Query("SELECT id FROM subscriptions WHERE status = 'ACTIVE' AND endDate IS NOT NULL AND endDate < :today")
+    suspend fun getActiveExpired(today: LocalDate): List<String>
 
     @Query("SELECT * FROM subscriptions WHERE appStoreId = :appStoreId AND id != :excludeId LIMIT 1")
     suspend fun findByAppStoreId(appStoreId: String, excludeId: String): Subscription?
 
     @Query("UPDATE subscriptions SET categoryId = :toId WHERE categoryId = :fromId")
     suspend fun moveCategory(fromId: String, toId: String)
+
+    @Query("UPDATE subscriptions SET calendarEventId = :eventId WHERE id = :id")
+    suspend fun updateCalendarEventId(id: String, eventId: Long?): Int
+
+    @Query("UPDATE subscriptions SET calendarSyncEnabled = :enabled, calendarEventId = :eventId WHERE id = :id")
+    suspend fun updateCalendarSync(id: String, enabled: Boolean, eventId: Long?): Int
 
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: String)

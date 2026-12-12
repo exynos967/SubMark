@@ -28,13 +28,14 @@ data class AppLockUiState(
     val lockoutSeconds: Long = 0,
     val shakeKey: Int = 0,
     val biometricEnabled: Boolean = false,
-    val unlocked: Boolean = false,
+    val authenticatedGeneration: Long? = null,
 ) {
-    val inputEnabled: Boolean get() = !verifying && lockoutSeconds <= 0 && !unlocked
+    val inputEnabled: Boolean get() = !verifying && lockoutSeconds <= 0 && authenticatedGeneration == null
 }
 
 @HiltViewModel
 class AppLockViewModel @Inject constructor(
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val controller: AppLockController,
     private val time: TimeProvider,
 ) : ViewModel() {
@@ -46,19 +47,26 @@ class AppLockViewModel @Inject constructor(
         s.copy(biometricEnabled = bio)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLockUiState())
 
+    val generations = session.generations
+
     init {
-        refreshLockout()
+        viewModelScope.launch {
+            generations.collect {
+                consumeUnlock()
+                refreshLockout()
+            }
+        }
     }
 
     fun consumeUnlock() {
-        local.update { it.copy(entered = "", unlocked = false, verifying = false, attemptsLeft = null) }
+        local.update { it.copy(entered = "", authenticatedGeneration = null, verifying = false, attemptsLeft = null) }
     }
 
     fun refreshLockout() {
         viewModelScope.launch {
             val until = controller.lockedUntil()
             if (until != null) {
-                startCountdown(until)
+                startCountdown()
             } else {
                 countdown?.cancel()
                 local.update { it.copy(lockoutSeconds = 0) }
@@ -79,35 +87,40 @@ class AppLockViewModel @Inject constructor(
         local.update { it.copy(entered = it.entered.dropLast(1)) }
     }
 
-    fun onBiometricSuccess() {
+    fun onBiometricSuccess(expected: Long) {
+        if (expected != session.generation || session.unlocked) return
         viewModelScope.launch {
             controller.onBiometricSuccess()
+            if (expected != session.generation) return@launch
             countdown?.cancel()
-            local.update { it.copy(unlocked = true, lockoutSeconds = 0) }
+            local.update { it.copy(authenticatedGeneration = expected, lockoutSeconds = 0) }
         }
     }
 
     private fun submit(code: String) {
+        val expected = session.generation
         local.update { it.copy(verifying = true) }
         viewModelScope.launch {
-            when (val result = controller.verify(code)) {
-                VerifyResult.Success -> local.update { it.copy(verifying = false, unlocked = true, attemptsLeft = null) }
+            val result = controller.verify(code)
+            if (expected != session.generation) return@launch
+            when (result) {
+                VerifyResult.Success -> local.update { it.copy(verifying = false, authenticatedGeneration = expected, attemptsLeft = null) }
                 is VerifyResult.Wrong -> local.update {
                     it.copy(verifying = false, entered = "", attemptsLeft = result.attemptsLeft, shakeKey = it.shakeKey + 1)
                 }
                 is VerifyResult.LockedOut -> {
                     local.update { it.copy(verifying = false, entered = "", attemptsLeft = null, shakeKey = it.shakeKey + 1) }
-                    startCountdown(result.until)
+                    startCountdown()
                 }
             }
         }
     }
 
-    private fun startCountdown(until: Instant) {
+    private fun startCountdown() {
         countdown?.cancel()
         countdown = viewModelScope.launch {
             while (true) {
-                val left = secondsLeft(until, time.now())
+                val left = controller.lockedUntil()?.let { secondsLeft(it, time.now()) } ?: 0
                 local.update { it.copy(lockoutSeconds = left) }
                 if (left <= 0) break
                 delay(1_000)

@@ -1,5 +1,7 @@
 package io.github.submark.feature.backup.ui.editor
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -281,7 +283,8 @@ private fun frequencyLabel(f: BackupFrequency): String = stringResource(
 
 @Composable
 private fun FrequencyDialog(selected: BackupFrequency, onSelect: (BackupFrequency) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_editor_frequency)) },
         text = {
@@ -311,7 +314,8 @@ private fun FrequencyDialog(selected: BackupFrequency, onSelect: (BackupFrequenc
 @Composable
 private fun TestResultDialog(results: List<WebDavClient.TestStepResult>, onDismiss: () -> Unit) {
     val allOk = results.all { it.ok } && results.size == WebDavClient.TestStep.entries.size
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (allOk) R.string.backup_editor_test_ok else R.string.backup_editor_test_failed)) },
         text = {

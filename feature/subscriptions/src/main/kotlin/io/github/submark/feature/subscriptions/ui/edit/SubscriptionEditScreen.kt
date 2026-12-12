@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.edit
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +101,8 @@ import io.github.submark.feature.subscriptions.data.PhotoStorage
 import io.github.submark.feature.subscriptions.ui.common.IconResultEffect
 import io.github.submark.feature.subscriptions.ui.common.TagPickerSheet
 import io.github.submark.feature.subscriptions.ui.common.toUiText
+import io.github.submark.core.data.backup.PhotoStaging
+import io.github.submark.core.data.backup.safePhotoFile
 import java.io.File
 import java.time.LocalDate
 import io.github.submark.core.ui.R as UiR
@@ -169,8 +173,12 @@ class EditActions(
 @Composable
 fun SubscriptionEditScreen(state: SubscriptionEditUiState, snackbarHost: SnackbarHostState, actions: EditActions) {
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-    val requestBack = { if (state.dirty) confirmDiscard = true else actions.back() }
-    BackHandler(enabled = state.dirty) { confirmDiscard = true }
+    val requestBack: () -> Unit = {
+        if (!state.saving) {
+            if (state.dirty) confirmDiscard = true else actions.back()
+        }
+    }
+    BackHandler(enabled = state.dirty || state.saving) { requestBack() }
 
     Scaffold(
         topBar = {
@@ -226,7 +234,8 @@ fun SubscriptionEditScreen(state: SubscriptionEditUiState, snackbarHost: Snackba
         )
     }
     state.duplicateOf?.let { existing ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = actions.dismissDuplicate,
             title = { Text(stringResource(R.string.subscriptions_edit_duplicate_title)) },
             text = { Text(stringResource(R.string.subscriptions_edit_duplicate_message, existing.name)) },
@@ -253,6 +262,11 @@ private fun EditForm(state: SubscriptionEditUiState, form: SubscriptionForm, act
         if (form.kind != FormKind.LIFETIME) PaymentCard(state, form, errors, actions)
         if (form.kind == FormKind.LIFETIME && state.options.wallets.isNotEmpty()) LifetimeWalletCard(state, form, actions)
         if (form.kind == FormKind.BUNDLE && !state.isEdit) BundleCard(state, form, errors, actions)
+        state.sharingId?.let { id ->
+            TextButton(onClick = { actions.navigate(io.github.submark.core.ui.navigation.SharedSettingsRoute(id)) }) {
+                Text(stringResource(R.string.subscriptions_detail_shared_title))
+            }
+        }
         AdditionalCard(state, form, errors, actions)
         if (state.showErrors && errors.isNotEmpty()) {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
@@ -310,7 +324,7 @@ private fun BasicInfoCard(state: SubscriptionEditUiState, form: SubscriptionForm
             Text(stringResource(R.string.subscriptions_edit_kind), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 availableKinds(state).forEach { kind ->
-                    FilterChip(selected = form.kind == kind, onClick = { actions.setKind(kind) }, label = { Text(kindLabel(kind)) })
+                    FilterChip(selected = form.kind == kind, enabled = state.canChangeKind, onClick = { actions.setKind(kind) }, label = { Text(kindLabel(kind)) })
                 }
             }
             HintText(kindDescription(form.kind))
@@ -811,7 +825,8 @@ private fun TagsField(state: SubscriptionEditUiState, form: SubscriptionForm, ac
 private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionForm, errors: List<FormProblem>, actions: EditActions) {
     val settings = state.options.addForm
     val showExtras = settings.showAdditionalOptionsCard
-    if (!settings.showWebsiteField && !settings.showNotesField && !settings.showTagManagement && !showExtras) return
+    val fields = state.fields.filter { showExtras || it.definition.isRequired }
+    if (fields.isEmpty() && !settings.showWebsiteField && !settings.showNotesField && !settings.showTagManagement && !showExtras) return
     SectionCard(title = stringResource(R.string.subscriptions_edit_section_additional)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (settings.showWebsiteField) {
@@ -852,22 +867,22 @@ private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionFor
                     onCheckedChange = { on -> actions.update { it.copy(isActive = on) } },
                     enabled = !wishlist,
                 )
-                if (state.fields.isNotEmpty()) {
-                    Text(stringResource(R.string.subscriptions_edit_custom_fields), style = MaterialTheme.typography.titleSmall)
-                    state.fields.forEach { field ->
-                        val id = field.definition.id
-                        CustomFieldInput(
-                            field = field,
-                            value = form.customFieldValues[id].orEmpty(),
-                            onValueChange = { v -> actions.update { f -> f.copy(customFieldValues = f.customFieldValues + (id to v)) } },
-                            today = state.today,
-                            zone = state.zone,
-                            showErrors = state.showErrors,
-                        )
-                    }
-                }
-                PhotosSection(state.photos, actions)
             }
+            if (fields.isNotEmpty()) {
+                Text(stringResource(R.string.subscriptions_edit_custom_fields), style = MaterialTheme.typography.titleSmall)
+                fields.forEach { field ->
+                    val id = field.definition.id
+                    CustomFieldInput(
+                        field = field,
+                        value = form.customFieldValues[id].orEmpty(),
+                        onValueChange = { v -> actions.update { f -> f.copy(customFieldValues = f.customFieldValues + (id to v)) } },
+                        today = state.today,
+                        zone = state.zone,
+                        showErrors = state.showErrors,
+                    )
+                }
+            }
+            if (showExtras) PhotosSection(state.photos, actions)
         }
     }
 }
@@ -876,13 +891,14 @@ private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionFor
 private fun PhotosSection(photos: List<FormPhoto>, actions: EditActions) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dir = remember(context) { File(context.filesDir, PhotoStorage.PHOTO_DIR) }
+    val staging = remember(context) { PhotoStaging(context.cacheDir, context.filesDir) }
     Text(stringResource(R.string.subscriptions_edit_photos), style = MaterialTheme.typography.titleSmall)
     HintText(stringResource(R.string.subscriptions_edit_photos_hint))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(photos, key = { it.fileName }) { photo ->
+        items(photos, key = { it.id ?: it.fileName }) { photo ->
             Box(Modifier.size(88.dp)) {
                 AsyncImage(
-                    model = File(dir, photo.fileName),
+                    model = if (photo.id == null) staging.file(photo.fileName) else safePhotoFile(dir, photo.fileName),
                     contentDescription = stringResource(R.string.subscriptions_edit_photo),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),

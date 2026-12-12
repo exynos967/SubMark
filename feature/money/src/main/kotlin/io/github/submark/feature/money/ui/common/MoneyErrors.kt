@@ -19,6 +19,7 @@ fun DataError.toUiText(): UiText = when (this) {
     is DataError.RateUnavailable -> UiText.res(R.string.money_error_rate_unavailable, currencyCode)
     is DataError.UnsupportedCurrency -> UiText.res(R.string.money_error_unsupported_currency, currencyCode)
     DataError.Stale -> UiText.res(R.string.money_error_stale)
+    is DataError.Storage -> io.github.submark.core.ui.format.UiText.res(io.github.submark.core.ui.R.string.ui_error_title)
     is DataError.Network -> UiText.res(R.string.money_error_network)
 }
 
@@ -70,6 +71,8 @@ val InvalidReason.messageRes: Int
         InvalidReason.PERCENT_OUT_OF_RANGE -> R.string.money_invalid_percent_range
         InvalidReason.NOT_SYSTEM -> R.string.money_invalid_not_system
         InvalidReason.UNSUPPORTED_EXPORT_VERSION -> R.string.money_invalid_export_version
+        InvalidReason.PAYLOAD_TOO_LARGE,
+        InvalidReason.MISSING_PHOTO,
         InvalidReason.MALFORMED_EXPORT -> R.string.money_invalid_malformed_export
     }
 

@@ -1,14 +1,50 @@
-package io.github.submark.feature.backup.data
+package io.github.submark.core.data.network
+
+import java.net.URI
+import java.net.URISyntaxException
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * WebDAV endpoint validation. HTTPS is always fine; plain HTTP is accepted only when the profile
+ * Shared endpoint validation. HTTPS is always fine; plain HTTP is accepted only when the profile
  * explicitly allows it [allowHttpLocal] and the host is loopback, RFC1918, link-local or `.local`.
  * Pure logic — unit-tested without Android.
  */
 object HostRules {
+    fun allowed(url: String) = check(url, true) == Verdict.Ok
+
+    fun allowedBudgetBase(url: String): Boolean {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return false
+        return check(parsed, true) == Verdict.Ok && parsed.username.isEmpty() && parsed.password.isEmpty() &&
+            parsed.query == null && parsed.fragment == null &&
+            runCatching { URI(url.trim()).rawUserInfo == null }.getOrDefault(false)
+    }
+
+    fun redacted(url: String, hidePath: Boolean): String {
+        val parsed = url.toHttpUrlOrNull() ?: return ""
+        return parsed.newBuilder().username("").password("").query(null).fragment(null)
+            .apply { if (hidePath) encodedPath("/") }.build().toString()
+    }
+
+    fun target(url: String?, isBaseUrl: Boolean = true): String {
+        val raw = url.orEmpty().trim()
+        val uri = try { URI(raw) } catch (_: URISyntaxException) { return raw }
+        val host = uri.host?.lowercase() ?: return raw
+        val scheme = uri.scheme?.lowercase() ?: return raw
+        val defaultPort = if (scheme == "https") 443 else if (scheme == "http") 80 else -1
+        return buildString {
+            append(scheme).append("://")
+            uri.rawUserInfo?.let { append(it).append('@') }
+            append(host)
+            if (uri.port != -1 && uri.port != defaultPort) append(':').append(uri.port)
+            val path = uri.rawPath.orEmpty()
+            append(if (isBaseUrl && uri.rawQuery == null && uri.rawFragment == null) path.trimEnd('/') else path)
+            uri.rawQuery?.let { append('?').append(it) }
+            uri.rawFragment?.let { append('#').append(it) }
+        }
+    }
+
 
     sealed interface Verdict {
         data object Ok : Verdict

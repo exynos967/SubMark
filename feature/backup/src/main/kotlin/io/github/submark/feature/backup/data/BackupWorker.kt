@@ -42,9 +42,13 @@ class BackupWorker @AssistedInject constructor(
 
         // Periodic work is only a wake-up hint; run only when actually due or on a manual "run now".
         val forced = inputData.getBoolean(KEY_FORCE, false)
-        if (!forced && !scheduler.isDue(profile)) return Result.success()
-
-        val outcome = runner.resumeIfInterrupted(profile) ?: runner.runBackup(profile)
+        if (!forced && !profile.automatic) return Result.success()
+        if (!forced && profile.wifiOnly && !inputData.getBoolean(KEY_WIFI, false)) {
+            scheduler.enqueuePeriodic(applicationContext, profile)
+            return Result.success()
+        }
+        val outcome = runner.resumeIfInterrupted(profile)
+            ?: if (forced || scheduler.isDue(profile)) runner.runBackup(profile) else return Result.success()
         return when (outcome) {
             is BackupRunner.Outcome.Success -> Result.success()
             is BackupRunner.Outcome.Failed -> {
@@ -74,6 +78,7 @@ class BackupWorker @AssistedInject constructor(
 
     companion object {
         const val KEY_PROFILE_ID = "profile_id"
+        const val KEY_WIFI = "wifi_only"
         const val KEY_FORCE = "force"
         private const val MAX_RETRIES = 3
         private const val FOREGROUND_NOTIFICATION_ID = 0x5342_424B

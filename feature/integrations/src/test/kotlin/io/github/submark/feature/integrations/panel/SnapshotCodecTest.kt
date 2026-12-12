@@ -38,7 +38,6 @@ class SnapshotCodecTest {
             accountId = "12",
             fetchedAt = now,
             isBalanceAvailable = false,
-            rawJson = "{\"a\":1}",
         )
         val decoded = SnapshotCodec.decodeBudget(SnapshotCodec.encodeBudget(snapshot))
         assertThat(decoded).isEqualTo(snapshot)

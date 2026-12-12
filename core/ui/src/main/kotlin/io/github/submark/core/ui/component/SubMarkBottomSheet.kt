@@ -44,7 +44,7 @@ fun SubMarkBottomSheet(
         if (!imeVisible) show = true
     }
     if (show) {
-        ModalBottomSheet(
+        if (!LocalAppLocked.current) ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded),
             content = content,

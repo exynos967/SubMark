@@ -20,7 +20,7 @@ import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.backup.R
 import io.github.submark.feature.backup.data.BackupCrypto
 import io.github.submark.feature.backup.data.BackupScheduler
-import io.github.submark.feature.backup.data.HostRules
+import io.github.submark.core.data.network.HostRules
 import io.github.submark.feature.backup.data.WebDavClient
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -67,6 +67,17 @@ data class ProfileEditorUiState(
     val deleted: Boolean = false,
 )
 
+internal fun ProfileEditorUiState.editTarget(next: ProfileEditorUiState): ProfileEditorUiState {
+    val same = HostRules.target(serverUrl) == HostRules.target(next.serverUrl) &&
+        remotePath.trim().trim('/') == next.remotePath.trim().trim('/') && username.trim() == next.username.trim()
+    return if (same) next else next.copy(password = "", hasStoredPassword = false, testResults = null)
+}
+
+internal fun ProfileEditorUiState.matches(old: BackupProfile?) = old != null &&
+    HostRules.target(old.serverUrl) == HostRules.target(serverUrl) &&
+    old.remotePath.trim().trim('/') == remotePath.trim().trim('/') &&
+    old.username.trim() == username.trim()
+
 @HiltViewModel
 class ProfileEditorViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -85,6 +96,9 @@ class ProfileEditorViewModel @Inject constructor(
     private val snackbar = Channel<SnackbarMessage>(Channel.CONFLATED)
     val messages: Flow<SnackbarMessage> = snackbar.receiveAsFlow()
 
+    private var original: BackupProfile? = null
+
+
     init {
         viewModelScope.launch {
             val id = route.id
@@ -93,6 +107,7 @@ class ProfileEditorViewModel @Inject constructor(
                 _state.update { it.copy(loading = false, deleted = true) } // treat as deleted → pop
                 return@launch
             }
+            original = existing
             if (existing != null) {
                 _state.update {
                     it.copy(
@@ -123,9 +138,9 @@ class ProfileEditorViewModel @Inject constructor(
     // ------------------------------------------------------------- field updates (clear their error)
 
     fun onName(v: String) = _state.update { it.copy(name = v, nameError = null) }
-    fun onServerUrl(v: String) = _state.update { it.copy(serverUrl = v, urlError = null) }
-    fun onRemotePath(v: String) = _state.update { it.copy(remotePath = v, pathError = null) }
-    fun onUsername(v: String) = _state.update { it.copy(username = v, usernameError = null) }
+    fun onServerUrl(v: String) = _state.update { it.editTarget(it.copy(serverUrl = v, urlError = null)) }
+    fun onRemotePath(v: String) = _state.update { it.editTarget(it.copy(remotePath = v, pathError = null)) }
+    fun onUsername(v: String) = _state.update { it.editTarget(it.copy(username = v, usernameError = null)) }
     fun onPassword(v: String) = _state.update { it.copy(password = v, passwordError = null) }
     fun onAllowHttpLocal(v: Boolean) = _state.update { it.copy(allowHttpLocal = v, urlError = null) }
     fun onEncrypt(v: Boolean) = _state.update { it.copy(encrypt = v, encError = null) }
@@ -164,7 +179,7 @@ class ProfileEditorViewModel @Inject constructor(
             pathErr = R.string.backup_editor_remote_path_invalid
         }
         val creating = s.profileId == null
-        if (creating && s.password.isEmpty()) passErr = R.string.backup_editor_password_required
+        if (s.password.isEmpty() && (creating || !s.hasStoredPassword || !s.matches(original))) passErr = R.string.backup_editor_password_required
         if (s.encrypt) {
             val newEnc = s.encPassword.isNotEmpty()
             val keepsOld = !newEnc && !creating && s.hasStoredEncPassword
@@ -210,6 +225,13 @@ class ProfileEditorViewModel @Inject constructor(
                     } ?: p
                     else p
                 }
+                if (!s.matches(dao.getProfile(id))) {
+                    if (s.password.isEmpty()) {
+                        _state.update { it.copy(passwordError = R.string.backup_editor_password_required) }
+                        return@launch
+                    }
+                    secrets.remove(SecretKeys.webDavPassword(id))
+                }
                 dao.upsert(profile)
                 if (s.password.isNotEmpty()) secrets.put(SecretKeys.webDavPassword(id), s.password)
                 if (s.encrypt) {
@@ -220,6 +242,10 @@ class ProfileEditorViewModel @Inject constructor(
                 scheduler.reconcile(context, dao.getProfiles())
                 _state.update { it.copy(saving = false, saved = true) }
                 snackbar.send(SnackbarMessage(UiText.res(R.string.backup_editor_saved)))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                snackbar.send(SnackbarMessage(UiText.res(R.string.backup_import_file_failed)))
             } finally {
                 _state.update { it.copy(saving = false) }
             }
@@ -238,8 +264,16 @@ class ProfileEditorViewModel @Inject constructor(
                 return@launch
             }
             // Prefer the freshly typed password; fall back to the stored one when editing.
+            if (s.password.isEmpty() && (!s.matches(original) || !s.hasStoredPassword)) {
+                _state.update { it.copy(testRunning = false, passwordError = R.string.backup_editor_password_required) }
+                return@launch
+            }
             val password = s.password.ifEmpty {
                 s.profileId?.let { secrets.get(SecretKeys.webDavPassword(it)) }
+            }
+            if (s.password.isEmpty() && (password == null || !s.matches(dao.getProfile(profile.id)))) {
+                _state.update { it.copy(testRunning = false, passwordError = R.string.backup_editor_password_required) }
+                return@launch
             }
             val results = runCatching { dav.testConnection(profile, password) }
                 .getOrElse { listOf(WebDavClient.TestStepResult(WebDavClient.TestStep.READ, false, io.github.submark.feature.backup.data.WebDavError.Io(it.message))) }
@@ -275,6 +309,10 @@ class ProfileEditorViewModel @Inject constructor(
                 scheduler.cancel(context, id)
                 scheduler.reconcile(context, dao.getProfiles())
                 _state.update { it.copy(deleting = false, deleted = true) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                snackbar.send(SnackbarMessage(UiText.res(R.string.backup_import_file_failed)))
             } finally {
                 _state.update { it.copy(deleting = false) }
             }

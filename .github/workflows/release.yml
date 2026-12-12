@@ -21,26 +21,19 @@ on:
         default: ""
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.event.release.tag_name || inputs.version || github.run_id }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      tag: ${{ steps.version.outputs.tag }}
+      code: ${{ steps.version.outputs.code }}
+      publish: ${{ steps.version.outputs.publish }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      group: ${{ steps.version.outputs.group }}
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@v6
-
       - name: Resolve version
         id: version
         env:
@@ -56,10 +49,6 @@ jobs:
             tag="v${INPUT_VERSION#v}"
             prerelease=false
             [[ "$tag" == *-* ]] && prerelease=true
-            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-              echo "::error::Tag $tag already exists; pick a new version"
-              exit 1
-            fi
             publish=true
           else
             tag=""
@@ -79,6 +68,7 @@ jobs:
           # Monotonic across runs so every published APK can update the previous one.
           code=$((GITHUB_RUN_NUMBER + 1))
           {
+            echo "group=v$name"
             echo "name=$name"
             echo "code=$code"
             echo "tag=$tag"
@@ -86,6 +76,45 @@ jobs:
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
           echo "Building $name ($code), publish=$publish"
+
+      - name: Check release target before building
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if [[ "$GITHUB_EVENT_NAME" == "release" ]] || grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            if [[ "$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $TAG does not point to the requested commit"
+              exit 1
+            fi
+          fi
+
+  build:
+    needs: check
+    concurrency:
+      group: release-${{ needs.check.outputs.group }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Run unit tests and release lint before signing
+        run: ./gradlew test testDebugUnitTest :app:lintRelease
 
       - name: Decode signing key
         env:
@@ -106,36 +135,128 @@ jobs:
           SUBMARK_KEY_PASSWORD: ${{ secrets.SUBMARK_KEY_PASSWORD }}
         run: >
           ./gradlew :app:assembleRelease
-          -PversionName=${{ steps.version.outputs.name }}
-          -PversionCode=${{ steps.version.outputs.code }}
+          -PversionName=${{ needs.check.outputs.name }}
+          -PversionCode=${{ needs.check.outputs.code }}
 
       - name: Collect APKs
         run: |
           mkdir -p dist
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "app/build/outputs/apk/release/app-$abi-release.apk" \
-              "dist/SubMark-${{ steps.version.outputs.name }}-$abi.apk"
+              "dist/SubMark-${{ needs.check.outputs.name }}-$abi.apk"
           done
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "${{ needs.check.outputs.code }}" > "dist/versionCode-${{ needs.check.outputs.code }}.txt"
           ls -l dist
 
       - name: Upload artifact
-        if: steps.version.outputs.publish != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: SubMark-${{ steps.version.outputs.name }}
+          name: SubMark-${{ needs.check.outputs.name }}
+          overwrite: true
           path: dist/
           if-no-files-found: error
 
-      # Creates the tag + Release for a manual run, or adds the APKs to the Release that triggered us.
+  publish:
+    needs: [check, build]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Serialize across versions, not just across spellings of the same version.
+    concurrency:
+      group: submark-release-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: SubMark-${{ needs.check.outputs.name }}
+          path: dist
+
+      - name: Check published version codes
+        id: order
+        uses: actions/github-script@v7
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          CODE: ${{ needs.check.outputs.code }}
+        with:
+          script: |
+            const { TAG, CODE } = process.env
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 })
+            let complete = false
+            for (const release of releases) {
+              const assets = release.assets.filter(a => a.state === 'uploaded' && a.size > 0)
+              const own = release.tag_name === TAG
+              // Older attempts could upload their marker before all three APKs.
+              const names = new Set(assets.map(a => a.name))
+              const allApks = ['arm64-v8a', 'armeabi-v7a', 'x86_64'].every(abi =>
+                names.has('SubMark-' + TAG.replace(/^v/, '') + '-' + abi + '.apk')
+              )
+              for (const asset of assets) {
+                const match = /^versionCode-(\d+)\.txt$/.exec(asset.name)
+                if (!match) continue
+                const code = Number(match[1])
+                if (code > Number(CODE) || (!own && code === Number(CODE))) {
+                  throw new Error('versionCode ' + CODE + ' is not newer than ' + code)
+                }
+                if (own && allApks && names.has('SHA256SUMS.txt')) complete = true
+              }
+            }
+            core.setOutput('complete', complete)
+
+      - name: Verify artifact and tag target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          CODE: ${{ needs.check.outputs.code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          test "$(cat "dist/versionCode-$CODE.txt")" = "$CODE"
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+            if ! grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+              # A concurrent creator may win. Always verify the resulting commit below.
+              gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null ||
+                echo "Tag creation failed; checking the current target"
+            fi
+          fi
+          actual=$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $TAG does not point to the built commit"
+            exit 1
+          fi
+
       - name: Publish GitHub Release
-        if: steps.version.outputs.publish == 'true'
+        if: steps.order.outputs.complete != 'true'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
+          tag_name: ${{ needs.check.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          files: dist/*
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
-          prerelease: ${{ steps.version.outputs.prerelease }}
+          prerelease: ${{ needs.check.outputs.prerelease }}
           # Keep the notes the author wrote on a Release created in the web UI.
           generate_release_notes: ${{ github.event_name != 'release' }}
+
+      - name: Mark version complete after verifying all APKs
+        if: steps.order.outputs.complete != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          CODE: ${{ needs.check.outputs.code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          assets=$(gh api "$repo/releases/tags/$TAG" --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fxq "SubMark-${TAG#v}-$abi.apk" <<< "$assets"
+          done
+          grep -Fxq SHA256SUMS.txt <<< "$assets"
+          gh release upload "$TAG" "dist/versionCode-$CODE.txt" --repo "$GITHUB_REPOSITORY" --clobber

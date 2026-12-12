@@ -48,15 +48,14 @@ class ReminderRebuildService @Inject constructor(
         }
 
         val previous = store.load()
-        val newCodes = triggers.mapTo(HashSet()) { it.requestCode }
-        // Cancel stale (no longer wanted) and legacy ids; keep the rest untouched.
-        previous.filter { it.requestCode !in newCodes }
-            .forEach { scheduler.cancel(it.requestCode) }
+        val scheduled = triggers.map { it.toScheduled(zone) }
+        val wanted = scheduled.toHashSet()
+        previous.filterNot { it in wanted }.forEach(scheduler::cancel)
 
         for (trigger in triggers) {
             scheduler.schedule(trigger, ReminderTriggers.triggerMillis(trigger, zone))
         }
-        store.save(triggers.map { it.toScheduled(zone) })
+        store.save(scheduled)
     }
 
     /** Currently scheduled reminders, for the diagnostics screen. */

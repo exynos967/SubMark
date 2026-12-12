@@ -1,5 +1,6 @@
 package io.github.submark.core.data.repository
 
+import io.github.submark.core.data.backup.PhotoStaging
 import io.github.submark.core.data.change.ChangeNotifier
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.TransactionRunner
@@ -30,6 +31,23 @@ class SubscriptionExtrasRepository @Inject internal constructor(
     }
 
     suspend fun deletePhoto(photo: SubscriptionPhoto): DataResult<Unit> = tx.run { dao.deletePhoto(photo) }
+
+    /** At startup, recover a save interrupted after commit and discard abandoned edits. */
+    suspend fun finishStagedPhotos(staging: PhotoStaging, names: Collection<String>? = null) {
+        val pending = names ?: staging.pending()
+        if (pending.isEmpty()) return
+        tx.run {
+            staging.finish(pending, dao.getAllPhotos().mapTo(mutableSetOf()) { it.fileName })
+        }
+    }
+
+    /** Serialize the last-reference check and physical removal with imports. */
+    suspend fun deleteUnreferencedPhotos(names: Collection<String>, delete: (String) -> Unit) {
+        tx.run {
+            val referenced = dao.getAllPhotos().mapTo(mutableSetOf()) { it.fileName }
+            names.distinct().filterNot { it in referenced }.forEach(delete)
+        }
+    }
 
     suspend fun reorderPhotos(subscriptionId: String, orderedIds: List<String>): DataResult<Unit> = tx.run {
         val rank = orderedIds.withIndex().associate { it.value to it.index }

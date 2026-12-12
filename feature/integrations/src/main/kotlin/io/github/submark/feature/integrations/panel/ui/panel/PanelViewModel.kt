@@ -6,7 +6,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.submark.core.data.settings.ServicePanelTab
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
-import io.github.submark.core.model.ServiceType
+import io.github.submark.core.data.currency.CurrencyRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.transformLatest
 import io.github.submark.feature.integrations.panel.data.BudgetComputation
 import io.github.submark.feature.integrations.panel.data.BudgetSnapshot
 import io.github.submark.feature.integrations.panel.data.PanelFetchException
@@ -31,6 +33,7 @@ data class BudgetItem(
     val snapshot: BudgetSnapshot?,
     val computation: BudgetComputation,
     val refreshing: Boolean,
+    val refreshCooldownSeconds: Int,
 )
 
 data class ServiceItem(
@@ -50,31 +53,42 @@ data class PanelUiState(
     val nowEpochSeconds: Long = 0,
 )
 
+internal data class RefreshGate(
+    val active: Set<String> = emptySet(),
+    val deadlines: Map<String, Long> = emptyMap(),
+) {
+    fun remaining(key: String, now: Long) =
+        (((deadlines[key] ?: now) - now + 999) / 1000).coerceAtLeast(0).toInt()
+
+    fun start(key: String, now: Long): RefreshGate? {
+        if (key in active || remaining(key, now) > 0) return null
+        return RefreshGate(active + key, deadlines.filterValues { it > now } + (key to (now + 30_000)))
+    }
+}
+
 @HiltViewModel
 class PanelViewModel @Inject constructor(
+    currencies: CurrencyRepository,
     private val repository: PanelRepository,
     private val settings: SettingsRepository,
     private val time: TimeProvider,
 ) : ViewModel() {
 
-    private val refreshingBudgets = MutableStateFlow<Set<String>>(emptySet())
-    private val refreshingServices = MutableStateFlow<Set<String>>(emptySet())
+    private val gate = MutableStateFlow(RefreshGate())
     private val refreshingAll = MutableStateFlow(false)
-    /** Manual Clash refreshes per connection (epoch seconds); cooldown lives only in memory. */
-    private val manualRefreshAt = MutableStateFlow<Map<String, Long>>(emptyMap())
-    /** Bumped after any refresh so relative timestamps recompute. */
-    private val tick = MutableStateFlow(0L)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val countdown = gate.transformLatest { current ->
+        do {
+            val now = time.elapsedRealtimeMs()
+            emit(current to now)
+            if (current.deadlines.values.none { it > now }) break
+            delay(1000)
+        } while (true)
+    }
 
     private val _messages = Channel<PanelErrorReason>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
-
-    private data class Flags(
-        val budgets: Set<String>,
-        val services: Set<String>,
-        val all: Boolean,
-        val manual: Map<String, Long>,
-        val tick: Long,
-    )
 
     val state: StateFlow<PanelUiState> = combine(
         combine(
@@ -82,9 +96,11 @@ class PanelViewModel @Inject constructor(
             repository.observeServices(),
             settings.settings,
         ) { budgets, services, s -> Triple(budgets, services, s.integrations.servicePanelTab) },
-        combine(refreshingBudgets, refreshingServices, refreshingAll) { b, s, a -> Triple(b, s, a) },
-        combine(manualRefreshAt, tick) { m, t -> m to t },
-    ) { data, inFlight, manualAndTick ->
+        countdown,
+        refreshingAll,
+        currencies.observeConverter(),
+    ) { data, clock, all, converter ->
+        val (gate, elapsed) = clock
         val (budgets, services, tab) = data
         val now = time.now().epochSecond
         PanelUiState(
@@ -97,27 +113,26 @@ class PanelViewModel @Inject constructor(
                     snapshot = snapshot,
                     computation = BudgetComputation.compute(
                         snapshot, config.monthlyBudget, config.dailyBudget, config.alertThreshold,
+                        config.currencyCode, converter, java.time.YearMonth.from(time.today()),
                     ),
-                    refreshing = config.id in inFlight.first,
+                    refreshing = "budget:${config.id}" in gate.active,
+                    refreshCooldownSeconds = gate.remaining("budget:${config.id}", elapsed),
                 )
             },
             services = services.map { connection ->
                 val snapshot = connection.snapshotJson?.let(SnapshotCodec::decodeService)
-                val lastManual = manualAndTick.first[connection.id]
-                val cooldown = if (connection.type == ServiceType.CLASH && lastManual != null) {
-                    (MANUAL_COOLDOWN_SECONDS - (now - lastManual)).toInt().coerceAtLeast(0)
-                } else 0
+                val key = "service:${connection.id}"
                 ServiceItem(
                     connection = connection,
                     snapshot = snapshot,
-                    refreshing = connection.id in inFlight.second,
-                    refreshCooldownSeconds = cooldown,
+                    refreshing = key in gate.active,
+                    refreshCooldownSeconds = gate.remaining(key, elapsed),
                 )
             },
-            refreshingAll = inFlight.third,
+            refreshingAll = all,
             nowEpochSeconds = now,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PanelUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), PanelUiState())
 
     fun selectTab(tab: ServicePanelTab) {
         viewModelScope.launch {
@@ -126,37 +141,27 @@ class PanelViewModel @Inject constructor(
     }
 
     fun refreshBudget(id: String) {
-        if (id in refreshingBudgets.value) return
-        viewModelScope.launch {
-            refreshingBudgets.value += id
-            try {
-                val config = repository.getBudget(id) ?: return@launch
-                repository.refreshBudget(config).onFailure { notifyError(it) }
-            } finally {
-                refreshingBudgets.value -= id
-                tick.value++
-            }
-        }
+        viewModelScope.launch { refreshOne(id, budget = true) }
     }
 
-    fun refreshService(id: String, manual: Boolean = false) {
-        if (id in refreshingServices.value) return
-        if (manual) {
-            val last = manualRefreshAt.value[id]
-            val now = time.now().epochSecond
-            if (last != null && now - last < MANUAL_COOLDOWN_SECONDS) return
-            manualRefreshAt.value += id to now
-            tick.value++ // show "Wait Ns" immediately
-        }
-        viewModelScope.launch {
-            refreshingServices.value += id
-            try {
-                val connection = repository.getService(id) ?: return@launch
-                repository.refreshService(connection).onFailure { notifyError(it) }
-            } finally {
-                refreshingServices.value -= id
-                tick.value++
+    fun refreshService(id: String) {
+        viewModelScope.launch { refreshOne(id, budget = false) }
+    }
+
+    // All entry points run on viewModelScope's main dispatcher, with no suspension before admission.
+    private suspend fun refreshOne(id: String, budget: Boolean, enabledOnly: Boolean = false) {
+        val key = if (budget) "budget:$id" else "service:$id"
+        gate.value = gate.value.start(key, time.elapsedRealtimeMs()) ?: return
+        try {
+            if (budget) {
+                val row = repository.getBudget(id) ?: return
+                if (!enabledOnly || row.enabled) repository.refreshBudget(row).onFailure(::notifyError)
+            } else {
+                val row = repository.getService(id) ?: return
+                if (!enabledOnly || row.enabled) repository.refreshService(row).onFailure(::notifyError)
             }
+        } finally {
+            gate.value = gate.value.copy(active = gate.value.active - key)
         }
     }
 
@@ -165,20 +170,11 @@ class PanelViewModel @Inject constructor(
         viewModelScope.launch {
             refreshingAll.value = true
             try {
-                val s = state.value
-                s.budgets.filter { it.config.enabled }.forEach { item ->
-                    refreshingBudgets.value += item.config.id
-                    repository.getBudget(item.config.id)?.let { repository.refreshBudget(it).onFailure(::notifyError) }
-                    refreshingBudgets.value -= item.config.id
-                }
-                s.services.filter { it.connection.enabled }.forEach { item ->
-                    refreshingServices.value += item.connection.id
-                    repository.getService(item.connection.id)?.let { repository.refreshService(it).onFailure(::notifyError) }
-                    refreshingServices.value -= item.connection.id
-                }
+                val current = state.value
+                current.budgets.filter { it.config.enabled }.forEach { refreshOne(it.config.id, true, true) }
+                current.services.filter { it.connection.enabled }.forEach { refreshOne(it.connection.id, false, true) }
             } finally {
                 refreshingAll.value = false
-                tick.value++
             }
         }
     }
@@ -194,9 +190,5 @@ class PanelViewModel @Inject constructor(
     private fun notifyError(error: Throwable) {
         val reason = (error as? PanelFetchException)?.reason ?: PanelErrorReason.UNKNOWN
         _messages.trySend(reason)
-    }
-
-    companion object {
-        const val MANUAL_COOLDOWN_SECONDS = 30
     }
 }

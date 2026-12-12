@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.detail
 
+import io.github.submark.core.data.service.CoverageStatus
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,6 +73,7 @@ import io.github.submark.core.ui.navigation.WalletActivityRoute
 import io.github.submark.core.ui.util.colorFromHex
 import io.github.submark.feature.subscriptions.R
 import io.github.submark.feature.subscriptions.data.PhotoStorage
+import io.github.submark.core.data.backup.safePhotoFile
 import java.io.File
 import java.math.BigDecimal
 
@@ -128,6 +131,7 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
     val sub = content.subscription
     val showYmd = state.settings.list.showCustomCycleAsYmd
     val cost = if (sub.price.signum() == 0) stringResource(R.string.subscriptions_detail_free) else state.money(sub.price, sub.currencyCode)
+    val extras = io.github.submark.feature.subscriptions.ui.common.PriceExtras(state.settings, state.converter, content.payments)
     val tiles = mutableListOf<@Composable (Modifier) -> Unit>()
     when (sub.kind) {
         SubscriptionKind.LIFETIME -> {
@@ -177,18 +181,16 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
                 }
             }
             // A shared subscription costs the user only their share.
-            CostCalculator.annualOf(sub.copy(status = SubscriptionStatus.ACTIVE), userShare ?: sub.price)?.let { annual ->
+            val ownPrice = if (sub.isShared) userShare else sub.price
+            ownPrice?.let { CostCalculator.annualOf(sub.copy(status = SubscriptionStatus.ACTIVE), it) }?.let { annual ->
                 tiles += { m ->
                     MetricTile(stringResource(R.string.subscriptions_detail_metric_annual), state.money(annual, sub.currencyCode), m) {
-                        val def = state.defaultCurrency
-                        if (def != sub.currencyCode) {
-                            state.converter?.convert(annual, sub.currencyCode, def)?.let { converted ->
-                                Text(
-                                    stringResource(R.string.subscriptions_detail_approx, state.money(converted, def)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                        extras.converted(annual, sub.currencyCode)?.let { converted ->
+                            Text(
+                                stringResource(R.string.subscriptions_detail_approx, state.money(converted, extras.currency)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -208,6 +210,12 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
                 }
             }
         }
+    }
+    extras.converted(sub.price, sub.currencyCode)?.let { amount ->
+        tiles += { m -> MetricTile("≈ " + state.defaultCurrency, state.money(amount, state.defaultCurrency), m) }
+    }
+    extras.iap(sub.id).forEach { (code, amount) ->
+        tiles += { m -> MetricTile(stringResource(R.string.subscriptions_iap_label), state.money(amount, code), m) }
     }
     MetricGrid(tiles)
 }
@@ -231,10 +239,8 @@ internal fun SharedSection(state: DetailUiState, content: DetailContent, onNavig
     val sub = content.subscription
     val shared = content.shared
     if (shared == null) {
-        if (sub.kind == SubscriptionKind.REGULAR && sub.bundleRole != BundleRole.CHILD) {
-            SectionCard(onClick = { onNavigate(SharedSettingsRoute(sub.id)) }) {
-                NavLine(stringResource(R.string.subscriptions_detail_shared_setup), stringResource(R.string.subscriptions_detail_shared_setup_hint))
-            }
+        SectionCard(onClick = { onNavigate(SharedSettingsRoute(sub.id)) }) {
+            NavLine(stringResource(R.string.subscriptions_detail_shared_setup), stringResource(R.string.subscriptions_detail_shared_setup_hint))
         }
         return
     }
@@ -247,6 +253,7 @@ internal fun SharedSection(state: DetailUiState, content: DetailContent, onNavig
         DetailRow(stringResource(R.string.subscriptions_detail_shared_members), pluralStringResource(R.plurals.subscriptions_detail_members, active, active))
         shared.config?.let { DetailRow(stringResource(R.string.subscriptions_detail_shared_mode), stringResource(it.splitMode.labelRes)) }
         shared.userShare?.let { DetailRow(stringResource(R.string.subscriptions_detail_metric_your_share), state.money(it, sub.currencyCode)) }
+            ?: Text(stringResource(R.string.subscriptions_detail_missing_rates))
         val names = shared.members.take(4).joinToString(", ") { it.name }
         if (names.isNotEmpty()) {
             val more = shared.members.size - 4
@@ -279,6 +286,8 @@ internal fun WalletSection(state: DetailUiState, summary: WalletSummary, onNavig
             else -> summary.coverage?.let { coverage ->
                 val cycles = coverage.payableCycles
                 when {
+                    coverage.status == CoverageStatus.RATE_MISSING -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_rate_missing), error = true)
+                    coverage.status == CoverageStatus.FREE -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_free))
                     cycles == null -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_unlimited))
                     cycles == 0L -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_not_enough), error = true)
                     else -> {
@@ -520,5 +529,5 @@ internal fun PhotosSection(photos: List<SubscriptionPhoto>, onOpen: (Subscriptio
     }
 }
 
-internal fun photoFile(context: android.content.Context, fileName: String): File =
-    File(File(context.filesDir, PhotoStorage.PHOTO_DIR), fileName)
+internal fun photoFile(context: android.content.Context, fileName: String): File? =
+    safePhotoFile(File(context.filesDir, PhotoStorage.PHOTO_DIR), fileName)

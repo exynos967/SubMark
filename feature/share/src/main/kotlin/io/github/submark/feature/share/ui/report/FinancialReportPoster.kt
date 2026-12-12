@@ -29,6 +29,12 @@ import io.github.submark.feature.share.ui.poster.FallbackAccent
 import io.github.submark.feature.share.ui.poster.posterPalette
 import java.time.format.DateTimeFormatter
 
+internal fun ReportPayment.detailAmount(locale: java.util.Locale): String {
+    val code = payment.currencyCode
+    val amount = io.github.submark.core.ui.format.MoneyFormatter.format(payment.amount, code, symbol = code, locale = locale)
+    return if (converted == null) "* $amount" else amount
+}
+
 private const val MAX_SIMPLE_ROWS = 12
 private const val MAX_DETAIL_ITEMS_PER_MONTH = 6
 private const val MAX_DETAIL_MONTHS = 4
@@ -44,8 +50,9 @@ fun FinancialReportPoster(
     val mask = stringResource(R.string.report_mask)
     val locale = io.github.submark.core.ui.component.currentLocale()
 
-    val money: (java.math.BigDecimal) -> String = { value ->
+    val money: (java.math.BigDecimal?) -> String = { value ->
         if (state.hideAmounts) mask
+        else if (value == null) "—"
         else io.github.submark.core.ui.format.MoneyFormatter.format(
             amount = value,
             currencyCode = state.defaultCurrencyCode,
@@ -89,14 +96,16 @@ fun FinancialReportPoster(
                 )
             }
             if (state.showGeneratedDate) {
-                state.generatedDate?.let {
-                    Text(
-                        DateLabels.formatDate(it),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.onBackground.copy(alpha = 0.5f),
-                    )
-                }
+                Text(
+                    DateLabels.formatDate(state.generatedDate),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onBackground.copy(alpha = 0.5f),
+                )
             }
+        }
+
+        if (state.total == null && !state.hideAmounts) {
+            Text(stringResource(R.string.report_missing_rate), color = palette.onBackground)
         }
 
         // Statistics
@@ -151,7 +160,7 @@ private fun StatCell(label: String, value: String, color: androidx.compose.ui.gr
 @Composable
 private fun SimpleTable(
     state: ReportUiState,
-    money: (java.math.BigDecimal) -> String,
+    money: (java.math.BigDecimal?) -> String,
     name: (String) -> String,
     palette: io.github.submark.feature.share.ui.poster.PosterPalette,
     mask: String,
@@ -168,8 +177,9 @@ private fun SimpleTable(
             PosterText(stringResource(R.string.report_col_item), palette, Modifier.weight(2f), bold = true)
             PosterText(stringResource(R.string.report_col_amount), palette, Modifier.weight(1.2f), bold = true)
         }
-        val rows = state.months.flatMap { m -> m.payments.map { it to m.yearMonth } }
-        rows.take(MAX_SIMPLE_ROWS).forEach { (p, _) ->
+        val rows = state.months.flatMap { it.payments }
+        rows.take(MAX_SIMPLE_ROWS).forEach { row ->
+            val p = row.payment
             Row(modifier = Modifier.padding(vertical = 4.dp)) {
                 PosterText(
                     if (state.hidePaymentDetails) mask else DateLabels.formatMonthDay(p.paymentDate),
@@ -177,7 +187,7 @@ private fun SimpleTable(
                     Modifier.weight(1.2f),
                 )
                 PosterText(name(p.subscriptionId), palette, Modifier.weight(2f))
-                PosterText(money(p.amount), palette, Modifier.weight(1.2f))
+                PosterText(if (state.hideAmounts) money(null) else row.detailAmount(io.github.submark.core.ui.component.currentLocale()), palette, Modifier.weight(1.2f))
             }
         }
         if (rows.size > MAX_SIMPLE_ROWS) {
@@ -198,7 +208,7 @@ private fun SimpleTable(
 @Composable
 private fun DetailedList(
     state: ReportUiState,
-    money: (java.math.BigDecimal) -> String,
+    money: (java.math.BigDecimal?) -> String,
     name: (String) -> String,
     palette: io.github.submark.feature.share.ui.poster.PosterPalette,
 ) {
@@ -217,7 +227,8 @@ private fun DetailedList(
                 fontWeight = FontWeight.Bold,
                 color = palette.onBackground,
             )
-            month.payments.take(MAX_DETAIL_ITEMS_PER_MONTH).forEach { p ->
+            month.payments.take(MAX_DETAIL_ITEMS_PER_MONTH).forEach { row ->
+                val p = row.payment
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         PosterText(name(p.subscriptionId), palette, Modifier.fillMaxWidth())
@@ -236,7 +247,7 @@ private fun DetailedList(
                             PosterText(note, palette, Modifier.fillMaxWidth(), small = true)
                         }
                     }
-                    PosterText(money(p.amount), palette, Modifier)
+                    PosterText(if (state.hideAmounts) money(null) else row.detailAmount(io.github.submark.core.ui.component.currentLocale()), palette, Modifier)
                 }
             }
             if (month.payments.size > MAX_DETAIL_ITEMS_PER_MONTH) {

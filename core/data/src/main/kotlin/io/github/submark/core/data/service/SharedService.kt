@@ -1,6 +1,7 @@
 package io.github.submark.core.data.service
 
 import io.github.submark.core.data.change.ChangeNotifier
+import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
@@ -10,6 +11,8 @@ import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.SharedDao
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.domain.SplitCalculator
+import io.github.submark.core.model.BundleRole
+import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.MemberStatus
 import io.github.submark.core.model.SharedConfig
 import io.github.submark.core.model.SharedMember
@@ -29,6 +32,7 @@ class SharedService @Inject internal constructor(
     private val tx: TransactionRunner,
     private val notifier: ChangeNotifier,
     private val time: TimeProvider,
+    private val currencies: CurrencyRepository,
 ) {
     fun observeConfig(subscriptionId: String): Flow<SharedConfig?> = sharedDao.observeConfig(subscriptionId)
 
@@ -43,20 +47,24 @@ class SharedService @Inject internal constructor(
      * The user's per-cycle share of every shared subscription, in its own currency. Subscriptions that are not shared
      * are absent: their cost is the full price. Money totals and forecasts count only this share.
      */
-    fun observeUserShares(): Flow<Map<String, BigDecimal>> = combine(
+    fun observeUserShares(): Flow<Map<String, BigDecimal?>> = combine(
         subscriptionDao.observeAll(),
         sharedDao.observeAllConfigs(),
         sharedDao.observeAllMembers(),
-    ) { subs, configs, members ->
+        currencies.observeConverter(),
+    ) { subs, configs, members, converter ->
         val configBySub = configs.associateBy { it.subscriptionId }
         val membersBySub = members.groupBy { it.subscriptionId }
         subs.filter { it.isShared }.associate { sub ->
-            sub.id to SplitCalculator.userShare(sub, configBySub[sub.id], membersBySub[sub.id].orEmpty())
+            sub.id to SplitCalculator.userShare(sub, configBySub[sub.id], membersBySub[sub.id].orEmpty(), converter)
         }
     }
 
     /** Turns sharing on with EQUAL split and a creator member named [creatorName] (the user). Idempotent. */
     suspend fun enable(subscriptionId: String, creatorName: String): DataResult<Unit> = mutate(subscriptionId) { sub ->
+        if (!sub.canManageSharing()) {
+            abort(if (sub.kind == SubscriptionKind.WISHLIST) InvalidReason.WISHLIST_NOT_ALLOWED else InvalidReason.INVALID_FIELD_VALUE)
+        }
         if (creatorName.isBlank()) abort(InvalidReason.BLANK_NAME)
         if (sharedDao.getConfig(sub.id) != null) return@mutate
         val now = time.now()
@@ -133,10 +141,16 @@ class SharedService @Inject internal constructor(
     }
 
     /** The user's (creator's) share of one cycle, in the subscription currency. Equals the price when not shared. */
-    suspend fun userShare(subscriptionId: String): BigDecimal? = subscriptionDao.get(subscriptionId)?.let { userShareOf(it) }
+    suspend fun userShare(subscriptionId: String): BigDecimal? =
+        subscriptionDao.get(subscriptionId)?.let { calculateShare(it) {} }
 
     internal suspend fun userShareOf(sub: Subscription): BigDecimal =
-        if (!sub.isShared) sub.price else SplitCalculator.userShare(sub, sharedDao.getConfig(sub.id), sharedDao.getMembers(sub.id))
+        calculateShare(sub) { abort(DataError.RateUnavailable(it)) } ?: abort(DataError.RateUnavailable(sub.currencyCode))
+
+    private suspend fun calculateShare(sub: Subscription, onMissing: (String) -> Unit): BigDecimal? =
+        if (!sub.isShared) sub.price else SplitCalculator.userShare(
+            sub, sharedDao.getConfig(sub.id), sharedDao.getMembers(sub.id), currencies.converter(), onMissing,
+        )
 
     private fun validate(member: SharedMember) {
         if (member.name.isBlank()) abort(InvalidReason.BLANK_NAME)
@@ -169,3 +183,7 @@ class SharedService @Inject internal constructor(
         val HUNDRED = BigDecimal(100)
     }
 }
+
+/** Existing splits can always be managed or disabled, even after reclassification. */
+fun Subscription.canManageSharing(): Boolean =
+    isShared || (kind != SubscriptionKind.WISHLIST && bundleRole != BundleRole.CHILD && parentId == null)

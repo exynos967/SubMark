@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.AlarmManagerCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,7 +35,7 @@ class ReminderAlarmScheduler @Inject constructor(
     /** Exact alarm when allowed, otherwise an idle-capable inexact wakeup alarm. */
     fun schedule(trigger: ReminderTrigger, triggerAtMillis: Long) {
         val manager = alarmManager ?: return
-        val pending = pendingIntent(trigger, showReminder = true)
+        val pending = pendingIntent(trigger, triggerAtMillis)
         if (canExact(manager)) {
             manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
         } else {
@@ -42,14 +43,15 @@ class ReminderAlarmScheduler @Inject constructor(
         }
     }
 
-    fun cancel(requestCode: Int) {
-        createPendingIntent(requestCode)?.let {
+    fun cancel(item: ScheduledReminder) {
+        val uri = if (item.hasDataUri) {
+            reminderUri(item.subscriptionId, item.cycleDueDate, item.kind, item.triggerAtMillis)
+        } else null
+        createPendingIntent(item.requestCode, uri)?.let {
             alarmManager?.cancel(it)
             it.cancel()
         }
     }
-
-    fun cancelAll(codes: Collection<Int>) = codes.forEach(::cancel)
 
     /** One-shot test notification [delayMillis] from now — same receiver, no persisted state. */
     fun scheduleTest(subscriptionId: String, name: String, delayMillis: Long) {
@@ -69,7 +71,7 @@ class ReminderAlarmScheduler @Inject constructor(
                 requestCode = TEST_REQUEST_CODE,
             )
             val at = System.currentTimeMillis() + delayMillis
-            val pending = pendingIntent(trigger, showReminder = false)
+            val pending = pendingIntent(trigger, null)
             manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         } else {
             val job = testScope.launch {
@@ -84,19 +86,23 @@ class ReminderAlarmScheduler @Inject constructor(
         }
     }
 
-    private fun createPendingIntent(requestCode: Int): PendingIntent? =
+    private fun createPendingIntent(requestCode: Int, uri: Uri?): PendingIntent? =
         PendingIntent.getBroadcast(
             context,
             requestCode,
             Intent(context, PaymentReminderReceiver::class.java).apply {
                 action = PaymentReminderReceiver.ACTION_SHOW
+                data = uri
             },
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun pendingIntent(trigger: ReminderTrigger, showReminder: Boolean): PendingIntent {
+    private fun pendingIntent(trigger: ReminderTrigger, millis: Long?): PendingIntent {
         val intent = Intent(context, PaymentReminderReceiver::class.java).apply {
-            if (showReminder) {
+            if (millis != null) {
+                val due = trigger.cycleDueDate.toString()
+                data = reminderUri(trigger.subscriptionId, due, trigger.kind.name, millis)
+                putExtra(PaymentReminderReceiver.EXTRA_DUE, due)
                 action = PaymentReminderReceiver.ACTION_SHOW
                 putExtra(PaymentReminderReceiver.EXTRA_SUBSCRIPTION_ID, trigger.subscriptionId)
                 putExtra(PaymentReminderReceiver.EXTRA_NAME, trigger.subscriptionName)
@@ -116,6 +122,10 @@ class ReminderAlarmScheduler @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
+
+    private fun reminderUri(id: String, due: String, kind: String, millis: Long): Uri =
+        Uri.parse("submark://reminder").buildUpon().appendPath(id).appendPath(due)
+            .appendPath(kind).appendPath(millis.toString()).build()
 
     companion object {
         const val TEST_REQUEST_CODE = 999_000_001

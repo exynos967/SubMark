@@ -1,9 +1,14 @@
 package io.github.submark.core.data
 
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.result.DataError
+import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.service.SubscriptionDraft
+import io.github.submark.core.domain.CurrencyConverter
+import io.github.submark.core.model.Currency
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.RateMode
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SharedMember
 import io.github.submark.core.model.SubscriptionKind
@@ -45,6 +50,21 @@ class ExportServiceTest {
         h.shared.enable(id, "Me").orFail()
         h.shared.addMember(SharedMember(subscriptionId = id, name = "Alex", joinedAt = h.time.today, createdAt = h.time.now(), updatedAt = h.time.now())).orFail()
         return id
+    }
+
+    @Test fun calendarIdsNeverCrossDevices() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        h.db.subscriptionDao().upsert(h.get(id).copy(calendarEventId = 42L))
+        val exported = h.export.export()
+        val row = exported.subscriptions.single()
+        assertThat(row.calendarEventId).isNull()
+        val foreign = exported.copy(subscriptions = listOf(row.copy(calendarEventId = 99L)))
+        for (mode in listOf(RestoreMode.MERGE, RestoreMode.REPLACE_MATCHING)) {
+            h.export.import(foreign, mode).orFail()
+            assertThat(h.get(id).calendarEventId).isEqualTo(42L)
+        }
+        h.export.import(foreign, RestoreMode.EXACT).orFail()
+        assertThat(h.get(id).calendarEventId).isNull()
     }
 
     private fun ExportBundle.normalized() = copy(createdAt = java.time.Instant.EPOCH)
@@ -140,5 +160,62 @@ class ExportServiceTest {
 
         h.export.import(conflictingBundle, RestoreMode.REPLACE_MATCHING).orFail()
         assertThat(h.db.tagDao().getTagIds(newSubId)).containsExactly(originalTag.id)
+    }
+
+    @Test fun decimal64CustomRateSurvivesRoomAndBackupRoundTrip() = runTest {
+        val rate = CurrencyConverter.usdRateFromDefault(BigDecimal("0.00000123456789"), BigDecimal("1.23456789"))
+        assertThat(rate.scale()).isEqualTo(21)
+        val currency = Currency(
+            code = "XTS", name = "Test", symbol = "X", isCustom = true, usdRate = rate, rateMode = RateMode.MANUAL,
+        )
+        val dao = h.db.currencyDao()
+        dao.upsert(currency)
+        assertThat(dao.get(currency.code)).isEqualTo(currency)
+        val decoded = h.export.decode(h.export.encode(h.export.export())).orFail()
+        assertThat(decoded.currencies.single { it.code == currency.code }).isEqualTo(currency)
+    }
+
+    @Test fun expandedRoomPriceCanBeExportedAgain() = runTest {
+        val sub = h.subscription(price = "9".repeat(30) + "e18")
+        val bundle = h.export.export().copy(subscriptions = listOf(sub))
+        h.export.import(bundle, RestoreMode.MERGE).orFail()
+        val stored = h.get(sub.id).price
+        assertThat(stored.scale()).isEqualTo(0)
+        assertThat(stored.precision()).isEqualTo(48)
+        assertThat(stored.compareTo(sub.price)).isEqualTo(0)
+        val decoded = h.export.decode(h.export.encode(h.export.export())).orFail()
+        assertThat(decoded.subscriptions.single().price).isEqualTo(stored)
+    }
+
+    @Test fun extremeExponentsFailBeforeRestoreOrDatabaseConversion() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription()))
+        val before = h.export.export()
+        val encoded = h.export.encode(before)
+        val oversized = listOf("1e100000", "1e-100000", "1e80", "1e-79", "-1e79", "1".repeat(81))
+        for (price in oversized + "0".repeat(81)) {
+            val text = encoded.replace("\"price\":\"10\"", "\"price\":\"$price\"")
+            assertThat((h.export.decode(text).errorOrNull() as DataError.Invalid).reason)
+                .isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        }
+        for (price in oversized) {
+            val invalid = before.copy(subscriptions = listOf(h.get(id).copy(price = BigDecimal(price))))
+            val error = h.export.import(invalid, RestoreMode.EXACT).errorOrNull() as DataError.Invalid
+            assertThat(error.reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        }
+        assertThat(h.get(id)).isEqualTo(before.subscriptions.single())
+    }
+
+    @Test fun negativePaymentRejectedBeforeEveryRestoreMode() = runTest {
+        populate()
+        val before = h.export.export()
+        val negative = before.paymentRecords.first().copy(amount = BigDecimal("-0.01"))
+        val invalid = before.copy(paymentRecords = listOf(negative))
+        val decoded = h.export.decode(h.export.encode(invalid))
+        assertThat((decoded.errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+        for (mode in RestoreMode.entries) {
+            val result = h.export.import(invalid, mode)
+            assertThat((result.errorOrNull() as DataError.Invalid).reason).isEqualTo(InvalidReason.MALFORMED_EXPORT)
+            assertThat(h.export.export().normalized()).isEqualTo(before.normalized())
+        }
     }
 }

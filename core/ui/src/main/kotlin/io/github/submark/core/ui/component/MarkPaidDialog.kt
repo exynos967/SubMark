@@ -69,7 +69,8 @@ fun MarkPaidDialog(
     val situation = MarkPaidSituation.of(dueDate, today)
     var newCycle by rememberSaveable { mutableStateOf(false) }
     val dueText = DateLabels.formatDate(dueDate, FormatStyle.MEDIUM, currentLocale())
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = {
             Text(

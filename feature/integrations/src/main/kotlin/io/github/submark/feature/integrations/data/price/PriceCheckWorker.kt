@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.data.price
 
+import io.github.submark.core.data.settings.PrivateNotifications
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,14 +22,8 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.database.dao.PriceMonitorDao
-import io.github.submark.core.database.dao.SubscriptionDao
-import io.github.submark.core.data.time.TimeProvider
-import io.github.submark.core.model.PriceCheckResult
-import io.github.submark.core.model.PriceMonitor
-import io.github.submark.core.model.PriceRecord
 import io.github.submark.core.ui.navigation.AppLaunchIntents
 import io.github.submark.feature.integrations.R
-import io.github.submark.feature.integrations.data.itunes.ItunesService
 import kotlinx.coroutines.flow.first
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
@@ -38,13 +33,12 @@ const val PRICE_DROP_CHANNEL_ID = "price_drop"
 /** Periodic App Store price check for all enabled monitors; posts drop notifications. */
 @HiltWorker
 class PriceCheckWorker @AssistedInject constructor(
+    private val notifications: PrivateNotifications,
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val monitorDao: PriceMonitorDao,
-    private val subscriptionDao: SubscriptionDao,
-    private val itunes: ItunesService,
+    private val checkPrice: CheckPrice,
     private val settings: SettingsRepository,
-    private val time: TimeProvider,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -54,71 +48,28 @@ class PriceCheckWorker @AssistedInject constructor(
         val threshold = current.integrations.priceDropThresholdPercent
         val monitors = monitorDao.getAll().filter { it.enabled }
         for (monitor in monitors) {
-            checkOne(monitor, threshold)
+            checkPrice.run(monitor) { name, last, record, drop ->
+                if (drop >= threshold) {
+                    notifyDrop(
+                        notifications, context, name, record.region, drop, record.price,
+                        record.currencyCode, last.price, record.subscriptionId,
+                    )
+                }
+            }
         }
         return Result.success()
     }
 
-    /** Checks one monitor across all its regions; records only complete price data. */
-    private suspend fun checkOne(monitor: PriceMonitor, thresholdPercent: Int) {
-        val name = subscriptionDao.get(monitor.subscriptionId)?.name ?: monitor.appStoreId
-        var succeeded = 0
-        var failed = 0
-        for (regionRaw in monitor.regions) {
-            val region = regionRaw.uppercase()
-            itunes.lookupPrice(monitor.appStoreId, region).fold(
-                onSuccess = { price ->
-                    succeeded++
-                    val previous = monitorDao.latestRecord(monitor.subscriptionId, region)
-                    monitorDao.upsertRecords(
-                        listOf(
-                            PriceRecord(
-                                subscriptionId = monitor.subscriptionId,
-                                region = region,
-                                price = price.price,
-                                currencyCode = price.currency,
-                                formattedPrice = price.formattedPrice,
-                                checkedAt = time.now(),
-                            ),
-                        ),
-                    )
-                    val drop = previous?.let { PriceCheck.dropPercent(it.price, price.price) }
-                    if (drop != null && drop >= thresholdPercent && previous.price != price.price) {
-                        notifyDrop(
-                            context = applicationContext,
-                            appName = name,
-                            region = price.region,
-                            dropPercent = drop,
-                            price = price.price,
-                            currency = price.currency,
-                            was = previous.price,
-                            subscriptionId = monitor.subscriptionId,
-                        )
-                    }
-                },
-                onFailure = { failed++ },
-            )
-        }
-        monitorDao.upsert(
-            monitor.copy(
-                lastCheckAt = time.now(),
-                lastCheckResult = when {
-                    succeeded == 0 -> PriceCheckResult.FAILED
-                    failed > 0 -> PriceCheckResult.PARTIAL
-                    else -> PriceCheckResult.SUCCESS
-                },
-            ),
-        )
-    }
-
     companion object {
         const val WORK_NAME = "price_monitor_check"
+        const val IMMEDIATE = "price_monitor_now"
 
         /** (Re)schedules the periodic check; cancels it when [enabled] is false. Idempotent. */
         fun schedule(context: Context, enabled: Boolean, intervalHours: Int) {
             val wm = WorkManager.getInstance(context)
             if (!enabled) {
                 wm.cancelUniqueWork(WORK_NAME)
+                wm.cancelUniqueWork(IMMEDIATE)
                 return
             }
             val request = PeriodicWorkRequestBuilder<PriceCheckWorker>(intervalHours.coerceAtLeast(1).toLong(), TimeUnit.HOURS)
@@ -146,7 +97,8 @@ class PriceCheckWorker @AssistedInject constructor(
             return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
 
-        internal fun notifyDrop(
+        internal suspend fun notifyDrop(
+            notifications: PrivateNotifications,
             context: Context,
             appName: String,
             region: String,
@@ -181,8 +133,7 @@ class PriceCheckWorker @AssistedInject constructor(
                 )
                 .setAutoCancel(true)
                 .build()
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(appName.hashCode() + region.hashCode(), notification)
+            notifications.post(appName.hashCode() + region.hashCode(), notification)
         }
     }
 }

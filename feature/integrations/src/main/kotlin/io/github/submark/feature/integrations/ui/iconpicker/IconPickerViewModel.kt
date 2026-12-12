@@ -1,6 +1,8 @@
 package io.github.submark.feature.integrations.ui.iconpicker
 
 import android.net.Uri
+import io.github.submark.feature.integrations.data.icons.IconPreview
+import kotlinx.coroutines.Job
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,7 +19,6 @@ import io.github.submark.core.ui.navigation.IconPickerRoute
 import io.github.submark.core.ui.util.SnackbarMessage
 import io.github.submark.feature.integrations.R
 import io.github.submark.feature.integrations.data.CountryCatalog
-import io.github.submark.feature.integrations.data.icons.IconPack
 import io.github.submark.feature.integrations.data.icons.IconPackIcon
 import io.github.submark.feature.integrations.data.icons.IconPackService
 import io.github.submark.feature.integrations.data.icons.LocalIconStorage
@@ -73,6 +74,7 @@ data class IconPickerUiState(
     /** Photo tab. */
     val saving: Boolean = false,
     /** Preview / confirm. */
+    val previewFile: java.io.File? = null,
     val picked: IconChoice? = null,
     val completed: Boolean = false,
 )
@@ -84,6 +86,31 @@ val EMOJI_GRID: List<String> = (
         "📺 💡 🔒 🔧 ⏰ 📅 💰 💎 🎁 🚀 🌍 ❤️ ⭐ 🔥 ✅ ⚡ 🌙 ☀️ 🌈 " +
         "☁️ 🌧 ❄️ 🌊 🌳 🌸 🍎 🍕 🍜 🍷 🥗 🧋 🧼 🪥 💉 🩹 🧠 👀 🦷"
     ).split(" ").filter { it.isNotEmpty() }
+
+internal class LatestRequest<T> {
+    class Token<T>(val key: T)
+    private var current: Token<T>? = null
+    var job: Job? = null
+
+    fun reset() {
+        current = null
+        job?.cancel()
+        job = null
+    }
+
+    fun begin(key: T): Token<T> {
+        reset()
+        return Token(key).also { current = it }
+    }
+
+    fun matches(token: Token<T>, key: T) = token === current && token.key == key
+
+    fun remove(key: T): Boolean {
+        if (current?.key != key) return false
+        reset()
+        return true
+    }
+}
 
 @HiltViewModel
 class IconPickerViewModel @Inject constructor(
@@ -110,11 +137,24 @@ class IconPickerViewModel @Inject constructor(
     private val resultCh = Channel<IconChoice>(Channel.BUFFERED)
     val result = resultCh.receiveAsFlow()
 
+    private val store = LatestRequest<Pair<String, String>>()
+    private val games = LatestRequest<Pair<String, String>>()
+    private var regionChosen = false
+    private var configJob: Job? = null
+
+    fun refreshRawg() {
+        configJob?.cancel()
+        configJob = viewModelScope.launch {
+            val configured = rawg.apiKey() != null
+            set { copy(rawgConfigured = configured) }
+        }
+    }
+
     init {
         viewModelScope.launch {
             val region = settings.settings.first().integrations.storeRegion?.uppercase()
                 ?: Locale.getDefault().country.uppercase().ifBlank { "US" }
-            local.value = local.value.copy(storeRegion = region, rawgConfigured = rawg.apiKey() != null)
+            if (!regionChosen && region != local.value.storeRegion) changeRegion(region)
         }
     }
 
@@ -135,12 +175,28 @@ class IconPickerViewModel @Inject constructor(
 
     // ---- App Store ----
 
-    fun setStoreQuery(query: String) = set { copy(storeQuery = query) }
+    fun setStoreQuery(query: String) {
+        store.reset()
+        set { copy(storeQuery = query, storeResults = emptyList(), storeSearching = false, storeSearched = false) }
+    }
 
     fun setRegionPicker(show: Boolean) = set { copy(showRegionPicker = show) }
 
+    private fun changeRegion(code: String) {
+        store.reset()
+        games.reset()
+        set {
+            copy(
+                storeRegion = code, showRegionPicker = false, storeResults = emptyList(),
+                storeSearching = false, storeSearched = false, gamesSearching = false,
+                gamesResults = emptyList(), gamesSearched = false,
+            )
+        }
+    }
+
     fun setStoreRegion(code: String) {
-        set { copy(storeRegion = code, showRegionPicker = false, storeResults = emptyList(), storeSearched = false) }
+        regionChosen = true
+        changeRegion(code)
         viewModelScope.launch {
             settings.update { it.copy(integrations = it.integrations.copy(storeRegion = code.lowercase())) }
         }
@@ -148,17 +204,14 @@ class IconPickerViewModel @Inject constructor(
 
     fun searchStore() {
         val s = local.value
-        if (s.storeQuery.isBlank() || s.storeSearching) return
-        viewModelScope.launch {
-            set { copy(storeSearching = true) }
-            itunes.searchApps(local.value.storeQuery, local.value.storeRegion)
-                .onSuccess { results ->
-                    set { copy(storeSearching = false, storeResults = results, storeSearched = true) }
-                }
-                .onFailure { e ->
-                    set { copy(storeSearching = false, storeSearched = true) }
-                    messagesCh.send(SnackbarMessage(e.uiMessage()))
-                }
+        if (s.storeQuery.isBlank()) return
+        val token = store.begin(s.storeQuery to s.storeRegion)
+        set { copy(storeSearching = true, storeResults = emptyList(), storeSearched = false) }
+        store.job = viewModelScope.launch {
+            val response = itunes.searchApps(s.storeQuery, s.storeRegion)
+            if (!store.matches(token, local.value.storeQuery to local.value.storeRegion)) return@launch
+            set { copy(storeSearching = false, storeResults = response.getOrNull().orEmpty(), storeSearched = true) }
+            response.exceptionOrNull()?.let { messagesCh.send(SnackbarMessage(it.uiMessage())) }
         }
     }
 
@@ -207,25 +260,35 @@ class IconPickerViewModel @Inject constructor(
 
     fun addRepo(name: String, url: String) {
         if (name.isBlank() || url.isBlank()) return
+        if (!io.github.submark.core.data.network.HostRules.allowed(url)) {
+            messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+            return
+        }
         viewModelScope.launch {
             set { copy(repoLoading = true, repoError = null, showRepoAdd = false) }
             val repo = packs.add(name, url)
-            loadPack(repo, refresh = true)
+            loadPack(repo)
         }
     }
+
+    private val packLoad = LatestRequest<String>()
 
     fun deleteRepo(repo: IconRepository) {
+        if (packLoad.remove(repo.id)) {
+            set { copy(packs = emptyList(), repoLoading = false, repoError = null) }
+        }
         viewModelScope.launch {
             packs.delete(repo)
-            set { copy(packs = emptyList()) }
         }
     }
 
-    fun loadPack(repo: IconRepository, refresh: Boolean = false) {
-        viewModelScope.launch {
-            set { copy(repoLoading = true, repoError = null) }
-            packs.fetch(repo)
-                .onSuccess { pack -> set { copy(repoLoading = false, packs = pack.icons) } }
+    fun loadPack(repo: IconRepository) {
+        val token = packLoad.begin(repo.id)
+        set { copy(repoLoading = true, packs = emptyList(), repoError = null) }
+        packLoad.job = viewModelScope.launch {
+            val response = packs.fetch(repo)
+            if (!packLoad.matches(token, repo.id)) return@launch
+            response.onSuccess { pack -> set { copy(repoLoading = false, packs = pack.icons) } }
                 .onFailure { e -> set { copy(repoLoading = false, repoError = e.uiMessage()) } }
         }
     }
@@ -234,21 +297,21 @@ class IconPickerViewModel @Inject constructor(
 
     // ---- Games (RAWG) ----
 
-    fun setGamesQuery(query: String) = set { copy(gamesQuery = query) }
+    fun setGamesQuery(query: String) {
+        games.reset()
+        set { copy(gamesQuery = query, gamesResults = emptyList(), gamesSearching = false, gamesSearched = false) }
+    }
 
     fun searchGames() {
         val s = local.value
-        if (s.gamesQuery.isBlank() || s.gamesSearching) return
-        viewModelScope.launch {
-            set { copy(gamesSearching = true) }
-            rawg.search(local.value.gamesQuery)
-                .onSuccess { results ->
-                    set { copy(gamesSearching = false, gamesResults = results, gamesSearched = true) }
-                }
-                .onFailure { e ->
-                    set { copy(gamesSearching = false, gamesSearched = true) }
-                    messagesCh.send(SnackbarMessage(e.uiMessage()))
-                }
+        if (s.gamesQuery.isBlank()) return
+        val token = games.begin(s.gamesQuery to s.storeRegion)
+        set { copy(gamesSearching = true, gamesResults = emptyList(), gamesSearched = false) }
+        games.job = viewModelScope.launch {
+            val response = rawg.search(s.gamesQuery)
+            if (!games.matches(token, local.value.gamesQuery to local.value.storeRegion)) return@launch
+            set { copy(gamesSearching = false, gamesResults = response.getOrNull().orEmpty(), gamesSearched = true) }
+            response.exceptionOrNull()?.let { messagesCh.send(SnackbarMessage(it.uiMessage())) }
         }
     }
 
@@ -262,15 +325,24 @@ class IconPickerViewModel @Inject constructor(
 
     // ---- Photo ----
 
+    private var preview: IconPreview? = null
+
     fun onPhotoPicked(uri: Uri) {
+        if (local.value.saving || local.value.completed) return
+        dismissPicked()
         viewModelScope.launch {
             set { copy(saving = true) }
-            val fileName = photos.savePhoto(uri)
-            set { copy(saving = false) }
-            if (fileName == null) {
-                messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_icon_photo_failed)))
-            } else {
-                confirm(IconChoice(IconType.FILE, fileName))
+            val pending = photos.preview()
+            try {
+                if (!photos.prepare(uri, pending)) {
+                    messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_icon_photo_failed)))
+                } else if (!local.value.completed && local.value.picked == null) {
+                    preview = pending
+                    set { copy(picked = IconChoice(IconType.FILE, pending.file.name), previewFile = pending.file) }
+                }
+            } finally {
+                if (preview !== pending) pending.discard()
+                set { copy(saving = false) }
             }
         }
     }
@@ -280,6 +352,7 @@ class IconPickerViewModel @Inject constructor(
     /** Finalize: show a small confirm when the choice is remote/photo; symbols/emoji finish right away. */
     private fun confirm(choice: IconChoice, unused: String? = null) {
         if (local.value.completed) return
+        dismissPicked()
         when (choice.type) {
             IconType.SYMBOL, IconType.EMOJI -> {
                 set { copy(completed = true) }
@@ -292,11 +365,25 @@ class IconPickerViewModel @Inject constructor(
     fun confirmPicked() {
         if (local.value.completed) return
         val choice = local.value.picked ?: return
-        set { copy(picked = null, completed = true) }
+        if (choice.type == IconType.FILE && preview?.persist() != true) {
+            dismissPicked()
+            messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_icon_photo_failed)))
+            return
+        }
+        preview = null
+        set { copy(picked = null, previewFile = null, completed = true) }
         viewModelScope.launch { resultCh.send(choice) }
     }
 
-    fun dismissPicked() = set { copy(picked = null) }
+    fun dismissPicked() {
+        preview?.discard()
+        preview = null
+        set { copy(picked = null, previewFile = null) }
+    }
+
+    override fun onCleared() {
+        preview?.discard()
+    }
 
     fun countryName(code: String): String = CountryCatalog.nameOf(code)
 }

@@ -17,4 +17,7 @@
     <string name="startup_alert_wallet">Automatic payment could not be charged to the linked wallet: %1$s</string>
     <string name="startup_alert_review_trial">Review</string>
     <string name="startup_alert_later">Later</string>
+    <string name="security_recovery">Security settings cannot be read. Data is locked. Restart and try again, then restore a trusted backup or contact support.</string>
+    <string name="startup_failed">Could not initialize app data</string>
+    <string name="startup_retry">Retry</string>
 </resources>

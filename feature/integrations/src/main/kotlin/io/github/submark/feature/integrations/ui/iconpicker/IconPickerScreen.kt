@@ -1,5 +1,7 @@
 package io.github.submark.feature.integrations.ui.iconpicker
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -64,7 +67,7 @@ import io.github.submark.core.ui.icon.IconChoice
 import io.github.submark.core.ui.icon.SubscriptionIcon
 import io.github.submark.core.ui.util.SnackbarEffect
 import io.github.submark.feature.integrations.R
-import io.github.submark.feature.integrations.data.icons.IconPackIcon
+import io.github.submark.feature.integrations.data.icons.matchingIcons
 import io.github.submark.feature.integrations.ui.common.CountryPickerSheet
 
 @Composable
@@ -74,6 +77,9 @@ fun IconPickerRoute(
     onOpenRawgSettings: () -> Unit,
     viewModel: IconPickerViewModel = hiltViewModel(),
 ) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshRawg()
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHost = remember { SnackbarHostState() }
     SnackbarEffect(viewModel.messages, snackbarHost)
@@ -135,12 +141,17 @@ fun IconPickerScreen(
         RepoAddSheet(onAdd = vm::addRepo, onDismiss = { vm.setRepoAdd(false) })
     }
     state.picked?.let { choice ->
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = vm::dismissPicked,
             title = { Text(stringResource(R.string.integrations_icon_preview)) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SubscriptionIcon(type = choice.type, value = choice.value, fallbackName = "?", size = 64.dp)
+                    if (state.previewFile != null) {
+                        coil.compose.AsyncImage(state.previewFile, contentDescription = null, modifier = Modifier.size(64.dp))
+                    } else {
+                        SubscriptionIcon(type = choice.type, value = choice.value, fallbackName = "?", size = 64.dp)
+                    }
                     Spacer(Modifier.width(12.dp))
                     Text(
                         stringResource(R.string.integrations_icon_cached_note),
@@ -342,7 +353,7 @@ private fun RepositoryTab(state: IconPickerUiState, vm: IconPickerViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { vm.loadPack(repo, refresh = true) }) {
+                    TextButton(onClick = { vm.loadPack(repo) }) {
                         Text(stringResource(R.string.integrations_icon_repo_get))
                     }
                     TextButton(onClick = { vm.deleteRepo(repo) }) {
@@ -362,9 +373,7 @@ private fun RepositoryTab(state: IconPickerUiState, vm: IconPickerViewModel) {
         if (state.repoLoading) {
             CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(8.dp))
         }
-        val filtered = state.packs.filter {
-            state.repoQuery.isBlank() || it.name.contains(state.repoQuery.trim(), true)
-        }
+        val filtered = remember(state.packs, state.repoQuery) { state.packs.matchingIcons(state.repoQuery) }
         if (filtered.isNotEmpty()) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(56.dp),

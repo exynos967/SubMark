@@ -126,13 +126,17 @@ class PaymentService @Inject internal constructor(
      * subscription's dates (and nothing changed them since), the dates captured in prev* are restored.
      */
     suspend fun delete(id: String): DataResult<Unit> {
-        var subscriptionId: String? = null
+        val affected = mutableSetOf<String>()
         val result = tx.run {
             val record = paymentDao.get(id) ?: abort(DataError.NotFound)
-            subscriptionId = record.subscriptionId
+            for (child in paymentDao.syncedChildren(id)) {
+                deleteInTx(child)
+                affected += child.subscriptionId
+            }
             deleteInTx(record)
+            affected += record.subscriptionId
         }
-        if (result.isSuccess) notifier.notifyChanged(subscriptionId!!)
+        if (result.isSuccess) notifier.notifyChanged(affected)
         return result
     }
 
@@ -140,11 +144,12 @@ class PaymentService @Inject internal constructor(
 
     /** Inserts [record], charging [walletId] first when given. Aborts (nothing saved) if the charge fails. */
     internal suspend fun insertWithWallet(record: PaymentRecord, walletId: String?): PaymentRecord {
+        if (record.amount.signum() < 0) abort(InvalidReason.NEGATIVE_AMOUNT)
         val saved = if (walletId != null && record.status == PaymentStatus.SUCCESS && record.amount.signum() > 0) {
             val txn = ledger.charge(walletId, record.amount, record.currencyCode, WalletLedger.Link(record.subscriptionId, record.id))
             record.copy(walletId = walletId, walletTransactionId = txn.id)
         } else {
-            record
+            record.copy(walletId = walletId, walletTransactionId = null)
         }
         paymentDao.upsert(saved)
         return saved
@@ -164,7 +169,7 @@ class PaymentService @Inject internal constructor(
             // Preserve the original cycle anchor (e.g. Jan 31) unless this payment explicitly re-anchored it.
             val reanchoredByRecord = sub.cycleAnchorDate == record.paymentDate ||
                 (record.dateAdjustmentMode == DateAdjustmentMode.NEXT_BILLING && sub.cycleAnchorDate == record.adjustmentTargetDate)
-            val restoredAnchor = if (reanchoredByRecord) {
+            val restoredAnchor = record.prevCycleAnchorDate ?: if (reanchoredByRecord) {
                 record.prevLastPaymentDate ?: record.prevNextPaymentDate ?: sub.cycleAnchorDate
             } else {
                 sub.cycleAnchorDate
@@ -203,7 +208,7 @@ class PaymentService @Inject internal constructor(
                     abort(InvalidReason.ADJUSTMENT_TARGET_INVALID)
                 }
             }
-            DateAdjustmentMode.NEXT_BILLING -> if (target == null) abort(InvalidReason.ADJUSTMENT_TARGET_INVALID)
+            DateAdjustmentMode.NEXT_BILLING -> if (target == null || sub.isSingleCycle) abort(InvalidReason.ADJUSTMENT_TARGET_INVALID)
         }
         val kind = when {
             input.inAppPurchase -> PaymentKind.IN_APP_PURCHASE
@@ -215,7 +220,7 @@ class PaymentService @Inject internal constructor(
         var updated = sub
         if (success) {
             when (adjustment) {
-                DateAdjustmentMode.END_DATE -> updated = updated.copy(endDate = target)
+                DateAdjustmentMode.END_DATE -> updated = updated.copy(endDate = target, nextPaymentDate = updated.nextPaymentDate?.takeIf { it <= requireNotNull(target) })
                 DateAdjustmentMode.NEXT_BILLING -> updated = updated.copy(nextPaymentDate = target, cycleAnchorDate = target, endDate = null)
                 DateAdjustmentMode.NONE -> if (kind == PaymentKind.REGULAR && isLatest) updated = advanceFrom(updated, input.paymentDate)
             }
@@ -232,7 +237,7 @@ class PaymentService @Inject internal constructor(
             paymentDate = input.paymentDate, status = input.status, kind = kind, source = PaymentSource.USER_MANUAL,
             note = input.note?.takeIf { it.isNotBlank() }, iapItemName = input.iapItemName.takeIf { input.inAppPurchase },
             dateAdjustmentMode = adjustment, adjustmentTargetDate = target.takeIf { adjustment != DateAdjustmentMode.NONE },
-            prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
+            prevCycleAnchorDate = sub.cycleAnchorDate, prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
             createdAt = now, updatedAt = now,
         )
         val saved = insertWithWallet(record, input.walletId)
@@ -250,14 +255,16 @@ class PaymentService @Inject internal constructor(
 
     /** Re-charges the wallet when amount, currency or status changed. Soft-deleted wallets are left alone. */
     private suspend fun compensateWallet(old: PaymentRecord, new: PaymentRecord): PaymentRecord {
-        val txnId = old.walletTransactionId ?: return new
+        val txnId = old.walletTransactionId
         val walletId = old.walletId ?: return new
         val changed = old.amount.compareTo(new.amount) != 0 || old.currencyCode != new.currencyCode || old.status != new.status
         if (!changed) return new
-        val txn = walletDao.getTransaction(txnId)
-        val wallet = walletDao.get(walletId)
-        if (txn == null || txn.status != WalletTxnStatus.COMMITTED || wallet == null || wallet.deletedAt != null) return new
-        ledger.reverse(txnId, SystemNotes.PAYMENT_EDITED)
+        if (txnId != null) {
+            val txn = walletDao.getTransaction(txnId)
+            val wallet = walletDao.get(walletId)
+            if (txn?.status != WalletTxnStatus.COMMITTED || wallet == null || wallet.deletedAt != null) return new
+            ledger.reverse(txnId, SystemNotes.PAYMENT_EDITED)
+        }
         if (new.status != PaymentStatus.SUCCESS || new.amount.signum() <= 0) return new.copy(walletTransactionId = null)
         val charged = ledger.charge(walletId, new.amount, new.currencyCode, WalletLedger.Link(new.subscriptionId, new.id), SystemNotes.PAYMENT_EDITED)
         return new.copy(walletTransactionId = charged.id)

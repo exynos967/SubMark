@@ -3,6 +3,9 @@ package io.github.submark.feature.subscriptions.data
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.submark.core.data.backup.PhotoStaging
+import io.github.submark.core.data.backup.safePhotoFile
+import io.github.submark.core.data.repository.SubscriptionExtrasRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -13,31 +16,45 @@ import javax.inject.Singleton
 
 /** Subscription photo files in `filesDir/photos/`; database rows go through `SubscriptionExtrasRepository`. */
 @Singleton
-class PhotoStorage @Inject constructor(@ApplicationContext private val context: Context) {
+class PhotoStorage @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val extras: SubscriptionExtrasRepository,
+) {
 
+    private val staging = PhotoStaging(context.cacheDir, context.filesDir)
     private val dir: File get() = File(context.filesDir, PHOTO_DIR)
 
-    fun file(fileName: String): File = File(dir, fileName)
+    fun file(fileName: String): File? = safePhotoFile(dir, fileName)
 
-    /** Copies the picked image into private storage. Returns the new file name, or null when it could not be read. */
+    /** Keep unsaved images out of permanent storage and backups. */
     suspend fun import(uri: Uri): String? = withContext(Dispatchers.IO) {
         val name = "${UUID.randomUUID()}.jpg"
-        val target = File(dir.apply { mkdirs() }, name)
         try {
             val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
-            input.use { source -> target.outputStream().use { source.copyTo(it) } }
+            input.use { source ->
+                val target = staging.create(name) ?: return@withContext null
+                target.outputStream().use { source.copyTo(it) }
+            }
             name
         } catch (e: IOException) {
-            target.delete()
+            staging.file(name)?.delete()
             null
         } catch (e: SecurityException) {
-            target.delete()
+            staging.file(name)?.delete()
             null
         }
     }
 
+    suspend fun ready(names: Collection<String>) = withContext(Dispatchers.IO) { staging.ready(names) }
+
+    suspend fun discard(names: Collection<String>) = withContext(Dispatchers.IO) { staging.discard(names) }
+
+    suspend fun finish(names: Collection<String>? = null) = withContext(Dispatchers.IO) {
+        extras.finishStagedPhotos(staging, names)
+    }
+
     suspend fun delete(fileNames: Collection<String>) = withContext(Dispatchers.IO) {
-        fileNames.forEach { File(dir, it).delete() }
+        extras.deleteUnreferencedPhotos(fileNames) { file(it)?.delete() }
     }
 
     companion object {

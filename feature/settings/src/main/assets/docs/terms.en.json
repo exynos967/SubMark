@@ -5,7 +5,7 @@
   "sections": [
     {
       "title": "License",
-      "content": "SubMark is open-source software released under the MIT License. You may use, copy, modify and distribute it under the terms of that license, which is included with the source code."
+      "content": "SubMark is open-source software released under the GNU Affero General Public License v3.0 (AGPL-3.0). You may use, copy, modify and distribute it under the terms of that license, which is included with the source code."
     },
     {
       "title": "No warranty",

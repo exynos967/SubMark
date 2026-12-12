@@ -115,6 +115,34 @@ class MigrationTest {
         }
     }
 
+    @Test fun v4ToV5_anchorIsNullableText() {
+        helper.createDatabase(DB, 4).apply {
+            execSQL("INSERT INTO categories (id, iconType, iconValue, colorHex, isHidden, sortOrder) VALUES ('c', 'SYMBOL', 'x', '#000000', 0, 0)")
+            execSQL(
+                """INSERT INTO subscriptions (id, name, kind, bundleRole, price, currencyCode, billingCycle, isSingleCycle, renewalType,
+                   startDate, status, categoryId, isShared, customReminderEnabled, calendarSyncEnabled, createdAt, updatedAt)
+                   VALUES ('s', 's', 'REGULAR', 'NONE', '10', 'USD', 'MONTHLY', 0, 'AUTO', $START, 'ACTIVE', 'c', 1, 0, 0, 0, 0)""",
+            )
+            execSQL(
+                """INSERT INTO payment_records (id, subscriptionId, amount, currencyCode, paymentDate, status, kind, source, markTiming,
+                   dateAdjustmentMode, createdAt, updatedAt)
+                   VALUES ('p', 's', '30', 'USD', $START, 'SUCCESS', 'REGULAR', 'USER_MANUAL', 'ON_TIME', 'NONE', 0, 0)""",
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(DB, 5, true, MIGRATION_4_5)
+        db.query("SELECT amount, prevCycleAnchorDate FROM payment_records WHERE id = 'p'").use {
+            assertThat(it.moveToFirst()).isTrue()
+            assertThat(it.getString(0)).isEqualTo("30")
+            assertThat(it.isNull(1)).isTrue()
+        }
+    }
+
+    @Test fun v1ToV5_fullChain() {
+        helper.createDatabase(DB, 1).close()
+        helper.runMigrationsAndValidate(DB, 5, true, MIGRATION_2_3, MIGRATION_4_5)
+    }
+
     private companion object {
         const val DB = "migration-test"
         val START = java.time.LocalDate.of(2026, 9, 15).toEpochDay()

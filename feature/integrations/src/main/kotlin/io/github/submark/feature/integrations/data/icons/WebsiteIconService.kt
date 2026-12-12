@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.data.icons
 
+import io.github.submark.core.data.network.executeBounded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -35,17 +36,13 @@ class WebsiteIconService @Inject constructor(
         for (url in candidates(domain)) {
             val ok = try {
                 val request = Request.Builder().url(url.toHttpUrl()).head().build()
-                client.newCall(request).execute().use { resp ->
-                    if (resp.isSuccessful && resp.header("Content-Type").orEmpty().startsWith("image")) true
-                    else {
-                        // Some hosts reject HEAD; fall back to a ranged GET probe.
-                        client.newCall(
-                            Request.Builder().url(url.toHttpUrl()).get().header("Range", "bytes=0-0").build(),
-                        ).execute().use { getResp ->
-                            getResp.isSuccessful && getResp.header("Content-Type").orEmpty().startsWith("image")
-                        }
-                    }
+                suspend fun isImage(probe: Request): Boolean {
+                    val response = client.executeBounded(probe, headersOnly = true)
+                    return response.isSuccessful && response.headers["Content-Type"].orEmpty().startsWith("image")
                 }
+                isImage(request) || isImage(request.newBuilder().get().header("Range", "bytes=0-0").build())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 false
             }

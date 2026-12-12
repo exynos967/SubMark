@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +95,7 @@ fun SubscriptionCard(
     modifier: Modifier = Modifier,
     cycleText: String? = null,
     totalPriceText: String? = null,
+    extraPrices: List<String> = emptyList(),
     dateText: String? = null,
     secondaryText: String? = null,
     iconType: IconType? = null,
@@ -111,6 +113,9 @@ fun SubscriptionCard(
     val accent = accentColor?.takeIf { LocalThemeConfig.current.colorfulCards }
     val container = accent?.copy(alpha = 0.10f)?.compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
         ?: MaterialTheme.colorScheme.surfaceContainerLow
+    val tile = accent?.copy(alpha = 0.18f)?.compositeOver(container) ?: MaterialTheme.colorScheme.primaryContainer
+    val tint = accent?.let { iconTint(it, tile, MaterialTheme.colorScheme.onSurface) }
+        ?: MaterialTheme.colorScheme.onPrimaryContainer
     val clickModifier = if (onClick != null || onLongClick != null) {
         Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
     } else {
@@ -128,18 +133,32 @@ fun SubscriptionCard(
                     value = iconValue,
                     fallbackName = name,
                     size = 44.dp,
-                    background = accent?.copy(alpha = 0.18f) ?: MaterialTheme.colorScheme.primaryContainer,
-                    tint = accent ?: MaterialTheme.colorScheme.onPrimaryContainer,
+                    background = tile,
+                    tint = tint,
                 )
             }
             val countdown = @Composable {
                 if (dueDate != null && today != null) CountdownBadge(dueDate, today)
             }
             when (variant) {
-                SubscriptionCardVariant.LIST -> ListLayout(name, priceText, cycleText, totalPriceText, dateText, secondaryText, badges, icon, countdown)
-                SubscriptionCardVariant.GRID -> GridLayout(name, priceText, cycleText, totalPriceText, dateText, secondaryText, badges, icon, countdown)
+                SubscriptionCardVariant.LIST -> ListLayout(name, priceText, cycleText, totalPriceText, extraPrices, dateText, secondaryText, badges, icon, countdown)
+                SubscriptionCardVariant.GRID -> GridLayout(name, priceText, cycleText, totalPriceText, extraPrices, dateText, secondaryText, badges, icon, countdown)
             }
         }
+    }
+}
+
+internal fun iconTint(accent: Color, tile: Color, onSurface: Color): Color {
+    val background = tile.luminance()
+    fun contrast(color: Color): Float {
+        val foreground = color.compositeOver(tile).luminance()
+        return (maxOf(background, foreground) + 0.05f) / (minOf(background, foreground) + 0.05f)
+    }
+    return when {
+        contrast(accent) >= 3f -> accent
+        contrast(onSurface) >= 3f -> onSurface
+        contrast(Color.Black) > contrast(Color.White) -> Color.Black
+        else -> Color.White
     }
 }
 
@@ -149,6 +168,7 @@ private fun ListLayout(
     priceText: String,
     cycleText: String?,
     totalPriceText: String?,
+    extraPrices: List<String>,
     dateText: String?,
     secondaryText: String?,
     badges: List<SubscriptionBadge>,
@@ -168,6 +188,7 @@ private fun ListLayout(
             Column(horizontalAlignment = Alignment.End) {
                 PriceLine(priceText, cycleText)
                 totalPriceText?.let { SubtleLine(it) }
+                extraPrices.forEach { SubtleLine(it) }
             }
             countdown()
         }
@@ -180,6 +201,7 @@ private fun GridLayout(
     priceText: String,
     cycleText: String?,
     totalPriceText: String?,
+    extraPrices: List<String>,
     dateText: String?,
     secondaryText: String?,
     badges: List<SubscriptionBadge>,
@@ -196,6 +218,7 @@ private fun GridLayout(
         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         PriceLine(priceText, cycleText)
         totalPriceText?.let { SubtleLine(it) }
+        extraPrices.forEach { SubtleLine(it) }
         SubtleLine(listOfNotNull(secondaryText, dateText).joinToString(" · "))
         BadgeRow(badges)
     }

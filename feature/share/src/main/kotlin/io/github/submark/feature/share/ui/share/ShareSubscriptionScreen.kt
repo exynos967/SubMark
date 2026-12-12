@@ -1,5 +1,7 @@
 package io.github.submark.feature.share.ui.share
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,9 +53,9 @@ import io.github.submark.feature.share.R
 import io.github.submark.feature.share.data.PosterSaveResult
 import io.github.submark.feature.share.data.PosterStorage
 import io.github.submark.feature.share.data.QrBitmap
+import io.github.submark.feature.share.data.QrPayloadCodec
 import io.github.submark.feature.share.ui.poster.SharePoster
-import kotlinx.coroutines.launch
-import java.time.LocalDate
+import io.github.submark.feature.share.ui.rememberPosterTask
 
 @Composable
 fun ShareSubscriptionRoute(
@@ -89,7 +90,7 @@ fun ShareSubscriptionScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showPrivacyDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val posterTask = rememberPosterTask()
     val graphicsLayer = rememberGraphicsLayer()
     val context = LocalContext.current
     val savedMessage = stringResource(R.string.share_saved_toast)
@@ -109,10 +110,11 @@ fun ShareSubscriptionScreen(
             )
             else -> {
                 val sub = uiState.subscription
-                val qrBitmap = remember(uiState.qrContent) {
-                    uiState.qrContent?.let { runCatching { QrBitmap.encode(it, sizePx = 512) }.getOrNull() }
+                val qrBitmap = remember(uiState.qr) {
+                    (uiState.qr as? QrPayloadCodec.EncodeResult.Success)?.content?.let { runCatching { QrBitmap.encode(it, sizePx = 512) }.getOrNull() }
                 }
 
+                val qrFailed = uiState.showQr && qrBitmap == null
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -148,6 +150,14 @@ fun ShareSubscriptionScreen(
                                         }
                                     },
                                 )
+                                if (qrFailed) {
+                                    Text(
+                                        stringResource(if (uiState.qr == QrPayloadCodec.EncodeResult.InvalidFields) {
+                                            R.string.share_qr_invalid
+                                        } else R.string.share_qr_too_large),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }
@@ -193,7 +203,7 @@ fun ShareSubscriptionScreen(
                                     description = uiState.description,
                                     style = uiState.posterStyle,
                                     qrBitmap = qrBitmap,
-                                    today = LocalDate.now(),
+                                    today = uiState.today,
                                 )
                             }
                         }
@@ -204,12 +214,13 @@ fun ShareSubscriptionScreen(
                             Button(
                                 onClick = {
                                     if (busy) return@Button
-                                    scope.launch {
+                                    posterTask.launch {
                                         busy = true
                                         val result = try {
                                             val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            posterTask.ensureUnlocked()
                                             if (bitmap != null) {
-                                                posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}")
+                                                posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}", posterTask::ensureUnlocked)
                                             } else {
                                                 PosterSaveResult.Failed
                                             }
@@ -224,16 +235,17 @@ fun ShareSubscriptionScreen(
                                         )
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && !qrFailed,
                                 modifier = Modifier.weight(1f),
                             ) { Text(stringResource(R.string.share_save)) }
                             OutlinedButton(
                                 onClick = {
                                     if (busy) return@OutlinedButton
-                                    scope.launch {
+                                    posterTask.launch {
                                         busy = true
                                         val uri = try {
                                             val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            posterTask.ensureUnlocked()
                                             if (bitmap != null) {
                                                 posterStorage.shareableUri(bitmap, "submark_share_${sub.id}")
                                             } else {
@@ -248,13 +260,14 @@ fun ShareSubscriptionScreen(
                                                 putExtra(Intent.EXTRA_STREAM, uri)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
+                                            posterTask.ensureUnlocked()
                                             runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                                         } else {
                                             snackbarHostState.showSnackbar(saveFailedMessage)
                                         }
                                     }
                                 },
-                                enabled = !busy,
+                                enabled = !busy && !qrFailed,
                                 modifier = Modifier.weight(1f),
                             ) { Text(stringResource(R.string.share_send)) }
                         }
@@ -265,7 +278,8 @@ fun ShareSubscriptionScreen(
     }
 
     if (showPrivacyDialog) {
-        AlertDialog(
+        if (!LocalAppLocked.current) AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
             onDismissRequest = { showPrivacyDialog = false },
             title = { Text(stringResource(R.string.share_privacy_title)) },
             text = { Text(stringResource(R.string.share_privacy_message)) },

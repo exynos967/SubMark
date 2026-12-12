@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.data.budget
 
+import io.github.submark.feature.integrations.data.catchingFailure
 import io.github.submark.feature.integrations.panel.data.BudgetSnapshot
 import io.github.submark.feature.integrations.panel.data.PanelFetchException
 import io.github.submark.feature.integrations.panel.data.PanelErrorReason
@@ -70,11 +71,10 @@ class PackyClient @Inject constructor(private val http: PanelHttp) {
             currencyCode = "USD",
             expiryAt = expiry,
             fetchedAt = now,
-            rawJson = raw,
         )
     }
 
-    private fun parseDateTime(text: String): Instant? = runCatching {
+    private fun parseDateTime(text: String): Instant? = catchingFailure {
         when {
             text.matches(Regex("\\d{10,13}")) -> {
                 val v = text.toLong()

@@ -1,5 +1,8 @@
 package io.github.submark.feature.money.ui.wallet
 
+import androidx.lifecycle.SavedStateHandle
+import androidx.navigation.toRoute
+import io.github.submark.core.ui.navigation.WalletManagementRoute as WalletManagementDest
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -46,6 +49,24 @@ data class WalletAmountState(
     val error: UiText? = null,
 ) {
     val amount: BigDecimal? get() = MoneyInput.parse(amountText)
+    val balanceProblem: DataError? get() = if (type == WalletTxnType.EXPENSE) WalletManagementViewModel.amountProblem(wallet, amount) else null
+}
+
+internal suspend fun SavedStateHandle.consumeWalletAction(
+    route: WalletManagementDest,
+    getWallet: suspend (String) -> Wallet?,
+): WalletAmountState? {
+    val id = route.actionWalletId ?: return null
+    if (get<Boolean>("actionConsumed") == true) return null
+    val type = when (route.actionType) {
+        WalletTxnType.TOP_UP.name -> WalletTxnType.TOP_UP
+        WalletTxnType.EXPENSE.name -> WalletTxnType.EXPENSE
+        else -> return null
+    }
+    val wallet = getWallet(id)
+    this["actionConsumed"] = true
+    if (wallet == null || !wallet.isActive || wallet.kind != WalletKind.BALANCE_TRACKED) return null
+    return WalletAmountState(wallet, type)
 }
 
 data class WalletFormState(
@@ -83,6 +104,7 @@ data class WalletManagementUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class WalletManagementViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     private val wallets: WalletService,
     private val subscriptions: SubscriptionRepository,
     envSource: MoneyEnvSource,
@@ -123,6 +145,13 @@ class WalletManagementViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WalletManagementUiState())
 
+    init {
+        viewModelScope.launch {
+            val route = savedStateHandle.toRoute<WalletManagementDest>()
+            savedStateHandle.consumeWalletAction(route, wallets::get)?.let { amountSheet.value = it }
+        }
+    }
+
     fun openTopUp(wallet: Wallet) = amountSheet.update { WalletAmountState(wallet, WalletTxnType.TOP_UP) }
 
     fun openDeduct(wallet: Wallet) = amountSheet.update { WalletAmountState(wallet, WalletTxnType.EXPENSE) }
@@ -135,9 +164,10 @@ class WalletManagementViewModel @Inject constructor(
         val sheet = amountSheet.value ?: return
         val amount = sheet.amount
         if (sheet.saving) return
+        val problem = sheet.balanceProblem
         when {
             amount == null || amount.signum() <= 0 -> amountSheet.update { it?.copy(error = UiText.res(R.string.money_invalid_non_positive_amount)) }
-            amountProblem(sheet.wallet, amount) != null -> amountSheet.update { it?.copy(error = amountProblem(sheet.wallet, amount)!!.toUiText()) }
+            problem != null -> amountSheet.update { it?.copy(error = problem.toUiText()) }
             else -> {
                 amountSheet.update { it?.copy(saving = true) }
                 viewModelScope.launch {

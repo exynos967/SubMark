@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+internal val BackupProfile.automatic: Boolean get() = enabled && frequency != BackupFrequency.MANUAL
+
 /**
  * WorkManager scheduling for backup profiles. One unique periodic work per profile id
  * ([periodicName]) plus one-shot expedited runs ([runNowName]).
@@ -46,7 +48,7 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
 
     /** True when a non-manual, enabled profile's interval has elapsed. */
     fun isDue(profile: BackupProfile, now: Instant = time.now()): Boolean {
-        if (!profile.enabled || profile.frequency == BackupFrequency.MANUAL) return false
+        if (!profile.automatic) return false
         val next = nextEligibleAt(profile) ?: return false
         return !now.isBefore(next)
     }
@@ -55,10 +57,11 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
     fun reconcile(context: Context, profiles: List<BackupProfile>) {
         val wm = WorkManager.getInstance(context)
         profiles.forEach { profile ->
-            if (profile.enabled && profile.frequency != BackupFrequency.MANUAL) {
+            if (profile.automatic) {
                 enqueuePeriodic(context, profile)
             } else {
                 wm.cancelUniqueWork(periodicName(profile.id))
+                wm.cancelUniqueWork(startupName(profile.id))
             }
         }
     }
@@ -68,10 +71,19 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
         if (interval.isZero) return
         val request = PeriodicWorkRequestBuilder<BackupWorker>(interval.toMillis(), TimeUnit.MILLISECONDS)
             .setConstraints(constraints(profile))
-            .setInputData(workDataOf(BackupWorker.KEY_PROFILE_ID to profile.id))
+            .setInputData(workDataOf(BackupWorker.KEY_PROFILE_ID to profile.id, BackupWorker.KEY_WIFI to profile.wifiOnly))
             .build()
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(periodicName(profile.id), ExistingPeriodicWorkPolicy.UPDATE, request)
+    }
+
+    fun enqueueStartup(context: Context, profile: BackupProfile) {
+        if (!profile.automatic) return
+        val request = OneTimeWorkRequestBuilder<BackupWorker>()
+            .setConstraints(constraints(profile))
+            .setInputData(workDataOf(BackupWorker.KEY_PROFILE_ID to profile.id, BackupWorker.KEY_WIFI to profile.wifiOnly))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(startupName(profile.id), ExistingWorkPolicy.KEEP, request)
     }
 
     /** Expedited one-time run ("Back up now"). */
@@ -88,6 +100,7 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(periodicName(profileId))
         wm.cancelUniqueWork(runNowName(profileId))
+        wm.cancelUniqueWork(startupName(profileId))
     }
 
     private fun constraints(profile: BackupProfile): Constraints =
@@ -96,6 +109,7 @@ class BackupScheduler @Inject constructor(private val time: TimeProvider) {
             .build()
 
     companion object {
+        fun startupName(profileId: String) = "backup_startup:$profileId"
         fun periodicName(profileId: String) = "backup_periodic:$profileId"
         fun runNowName(profileId: String) = "backup_now:$profileId"
     }

@@ -119,10 +119,10 @@ object ReminderTriggers {
         val next = sub.nextPaymentDate ?: return emptyList()
         val cycle = BillingCalculator.cycleLength(sub)
         if (cycle == null || sub.cycleAnchorDate == null) {
-            return if (next <= windowEnd) listOf(next) else emptyList()
+            return if (next in today..windowEnd && (sub.endDate == null || next <= sub.endDate)) listOf(next) else emptyList()
         }
         val anchor = requireNotNull(sub.cycleAnchorDate)
-        val all = BillingCalculator.occurrencesBetween(anchor, cycle, today, windowEnd)
+        val all = BillingCalculator.occurrencesBetween(anchor, cycle, maxOf(today, next), windowEnd)
         val folded = if (next in today..windowEnd && next !in all) listOf(next) else emptyList()
         return (folded + all).filter { sub.endDate == null || it <= sub.endDate }.distinct().sorted()
     }

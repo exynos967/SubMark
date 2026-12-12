@@ -1,5 +1,9 @@
 package io.github.submark.feature.integrations.data.icons
 
+import io.github.submark.feature.integrations.data.catchingFailure
+import io.github.submark.core.data.network.LARGE_JSON_LIMIT
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -23,6 +27,9 @@ data class IconPackIcon(val name: String, val url: String)
 /** Icon-pack document: `{ "name": String, "icons": [{ "name", "url" }] }`. */
 @Serializable
 data class IconPack(val name: String? = null, val icons: List<IconPackIcon> = emptyList())
+
+internal fun List<IconPackIcon>.matchingIcons(query: String): List<IconPackIcon> =
+    filter { it.name.contains(query.trim(), ignoreCase = true) }.distinctBy { it.url }
 
 sealed interface IconPackError {
     data object InvalidUrl : IconPackError
@@ -52,32 +59,47 @@ class IconPackService @Inject constructor(
     fun parse(raw: String): IconPack? =
         try {
             json.decodeFromString<IconPack>(raw)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
 
     /** Downloads and parses [repo]; updates iconCount/lastFetchedAt on success. */
     suspend fun fetch(repo: IconRepository): Result<IconPack> = withContext(Dispatchers.IO) {
-        if (!repo.url.startsWith("https://") && !repo.url.startsWith("http://")) {
+        if (!io.github.submark.core.data.network.HostRules.allowed(repo.url)) {
             return@withContext Result.failure(IconPackException(IconPackError.InvalidUrl))
         }
         val body = try {
-            client.newCall(Request.Builder().url(repo.url).get().build()).execute().use { resp ->
+            client.executeBounded(Request.Builder().url(repo.url).get().build(), limit = LARGE_JSON_LIMIT).let { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(IconPackException(IconPackError.Http(resp.code)))
-                resp.body?.string() ?: return@withContext Result.failure(IconPackException(IconPackError.Parse))
+                resp.body ?: return@withContext Result.failure(IconPackException(IconPackError.Parse))
             }
+        } catch (e: ResponseTooLarge) {
+            return@withContext Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             return@withContext Result.failure(IconPackException(IconPackError.Network))
         }
         val pack = parse(body) ?: return@withContext Result.failure(IconPackException(IconPackError.Parse))
-        dao.upsert(repo.copy(iconCount = pack.icons.size, lastFetchedAt = time.now()))
+        if (dao.recordFetch(repo.id, repo.url, time.now(), pack.icons.size) == 0) {
+            return@withContext Result.failure(NoSuchElementException("Icon repository removed or changed"))
+        }
         Result.success(pack)
     }
 }
 
 class IconPackException(val error: IconPackError) : Exception(error.toString())
 
-/** Downscales + center-crops user photos into subscription icons inside filesDir/<iconDir>. */
+internal class IconPreview(cache: File, private val destination: File) {
+    val file = File(File(cache, "icon-preview"), "${newId()}.png")
+
+    fun persist(): Boolean = file.renameTo(File(destination, file.name))
+    fun discard() { file.delete() }
+}
+
+/** Downscales + center-crops user photos before confirmation. */
 @Singleton
 class LocalIconStorage @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
@@ -91,27 +113,21 @@ class LocalIconStorage @Inject constructor(
         name
     }
 
-    /**
-     * Decodes the photo picker stream, center-crops it square and downscales to at most
-     * [maxSize] px, saving the PNG to the icon directory; null when decoding fails.
-     */
-    suspend fun savePhoto(uri: android.net.Uri, maxSize: Int = 512): String? = withContext(Dispatchers.IO) {
-        val bitmap = runCatching {
+    internal fun preview() = IconPreview(context.cacheDir, dir())
+
+    internal suspend fun prepare(uri: android.net.Uri, preview: IconPreview, maxSize: Int = 512): Boolean = withContext(Dispatchers.IO) {
+        val bitmap = catchingFailure {
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull() ?: return@withContext false
         val side = minOf(bitmap.width, bitmap.height)
         val x = (bitmap.width - side) / 2
         val y = (bitmap.height - side) / 2
         val square = Bitmap.createBitmap(bitmap, x, y, side, side)
         val scaled = if (side > maxSize) Bitmap.createScaledBitmap(square, maxSize, maxSize, true) else square
-        val name = "${newId()}.png"
-        runCatching {
-            File(dir(), name).outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }.onFailure {
-            File(dir(), name).delete()
-            return@withContext null
-        }
-        name
+        catchingFailure {
+            preview.file.parentFile?.mkdirs()
+            preview.file.outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }.getOrDefault(false)
     }
 
     suspend fun delete(fileName: String) = withContext(Dispatchers.IO) { File(dir(), fileName).delete() }

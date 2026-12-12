@@ -200,4 +200,6 @@
     <string name="integrations_icon_photo_pick">Pick a photo</string>
     <string name="integrations_icon_photo_saving">Saving…</string>
     <string name="integrations_icon_photo_failed">The photo could not be saved</string>
+    <string name="integrations_ai_confirm">Upload this image and recognize</string>
+    <string name="integrations_error_too_large">Response exceeds the size limit</string>
 </resources>

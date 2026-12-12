@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.list
 
+import io.github.submark.feature.subscriptions.ui.common.PriceExtras
+import io.github.submark.feature.subscriptions.ui.common.purchases
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,7 +24,6 @@ import io.github.submark.core.data.settings.SortDirection
 import io.github.submark.core.data.settings.SortField
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.CurrencyConverter
-import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentRecord
@@ -69,7 +70,9 @@ data class SubscriptionListUiState(
     val style: ListStyle = ListStyle.LIST,
     val folders: List<FolderEntry> = emptyList(),
     val items: List<SubscriptionItem> = emptyList(),
+    val iapSummary: Map<String, java.math.BigDecimal> = emptyMap(),
     val summary: ListSummary = ListSummary(0, "USD"),
+    val extras: PriceExtras? = null,
     val listSettings: ListSettings = ListSettings(),
     val archiveMode: Boolean = true,
     /** Segment has items before filtering (distinguishes "empty" from "no matches"). */
@@ -113,20 +116,21 @@ class SubscriptionListViewModel @Inject constructor(
         settingsRepository.settings,
     ) { items, categories, tags, folders, settings -> Sources(items, categories, tags, folders, settings) }
 
-    private data class Money(val converter: CurrencyConverter, val symbols: Map<String, String>, val payments: List<PaymentRecord>)
+    private data class Money(val converter: CurrencyConverter, val symbols: Map<String, String>, val payments: List<PaymentRecord>, val purchases: List<PaymentRecord>)
 
     private val money = time.today().let { today ->
         combine(
             currencyRepository.observeConverter(),
             currencyRepository.observeCurrencies(),
             paymentService.observeBetween(today.withDayOfYear(1), today.withDayOfYear(today.lengthOfYear())),
-        ) { converter, currencies, payments -> Money(converter, currencies.associate { it.code to it.symbol }, payments) }
+            paymentService.purchases(settingsRepository),
+        ) { converter, currencies, payments, purchases -> Money(converter, currencies.associate { it.code to it.symbol }, payments, purchases) }
     }
 
     private val local = combine(filter, styleOverride, dialog) { f, s, d -> Triple(f, s, d) }
 
     val uiState: StateFlow<SubscriptionListUiState> = combine(sources, money, local) { src, m, (f, override, d) ->
-        build(src, m.converter, m.symbols, m.payments, f, override, d)
+        build(src, m.converter, m.symbols, m.payments, PriceExtras(src.settings, m.converter, m.purchases), f, override, d)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionListUiState())
 
     private fun build(
@@ -134,6 +138,7 @@ class SubscriptionListViewModel @Inject constructor(
         converter: CurrencyConverter,
         symbols: Map<String, String>,
         payments: List<PaymentRecord>,
+        extras: PriceExtras,
         f: ListFilter,
         override: ListStyle?,
         d: ListDialog?,
@@ -156,7 +161,8 @@ class SubscriptionListViewModel @Inject constructor(
         val sorted = SubscriptionListLogic.sort(filtered, prefs.sortField, prefs.sortDirection, segment, converter, currency)
         val today = time.today()
         val partition = SubscriptionListLogic.partitionFolders(sorted, src.folders, payments, today, converter, currency)
-        val summary = SubscriptionListLogic.summary(summaryItems(src.items, filtered, prefs.showChildSubscriptions), payments, today, converter, currency)
+        val summaryItems = SubscriptionListLogic.summaryItems(src.items, filtered, prefs.showChildSubscriptions)
+        val summary = SubscriptionListLogic.summary(summaryItems, payments, today, converter, currency)
         val style = override ?: when (src.settings.list.defaultStyle) {
             DefaultListStyle.LIST -> ListStyle.LIST
             DefaultListStyle.GRID -> ListStyle.GRID
@@ -175,6 +181,8 @@ class SubscriptionListViewModel @Inject constructor(
             style = style,
             folders = partition.folders,
             items = partition.main,
+            extras = extras,
+            iapSummary = extras.summary(summaryItems.map { it.id }.toSet()),
             summary = summary.copy(count = filtered.size),
             listSettings = src.settings.list,
             archiveMode = prefs.archiveMode,
@@ -182,14 +190,6 @@ class SubscriptionListViewModel @Inject constructor(
             symbols = symbols,
             dialog = d,
         )
-    }
-
-    /** Hidden bundle children still cost money: include the children of listed MAIN items in the totals. */
-    private fun summaryItems(all: List<SubscriptionItem>, shown: List<SubscriptionItem>, childrenShown: Boolean): List<SubscriptionItem> {
-        if (childrenShown) return shown
-        val mains = shown.filter { it.subscription.bundleRole == BundleRole.MAIN }.map { it.id }.toSet()
-        if (mains.isEmpty()) return shown
-        return shown + all.filter { it.subscription.parentId in mains && it.subscription.status == io.github.submark.core.model.SubscriptionStatus.ACTIVE }
     }
 
     fun selectSegment(segment: ListSegment) {

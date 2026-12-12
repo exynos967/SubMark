@@ -1,5 +1,8 @@
 package io.github.submark.feature.integrations.data.rawg
 
+import io.github.submark.feature.integrations.data.mapFailureSafe
+import io.github.submark.core.data.network.executeBounded
+import io.github.submark.core.data.network.ResponseTooLarge
 import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.model.SecretKeys
 import kotlinx.coroutines.Dispatchers
@@ -50,10 +53,14 @@ class RawgService @Inject constructor(
 
     private suspend fun get(url: okhttp3.HttpUrl): Result<String> = withContext(Dispatchers.IO) {
         try {
-            client.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+            client.executeBounded(Request.Builder().url(url).get().build()).let { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(RawgException(RawgError.Http(resp.code)))
-                Result.success(resp.body?.string() ?: return@withContext Result.failure(RawgException(RawgError.Parse)))
+                Result.success(resp.body ?: return@withContext Result.failure(RawgException(RawgError.Parse)))
             }
+        } catch (e: ResponseTooLarge) {
+            Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(RawgException(RawgError.Network))
         }
@@ -68,9 +75,11 @@ class RawgService @Inject constructor(
             .addQueryParameter("search", query.trim())
             .addQueryParameter("page_size", pageSize.toString())
             .build()
-        return get(url).mapCatching { body ->
+        return get(url).mapFailureSafe { body ->
             val parsed = try {
                 json.decodeFromString<RawgResponse>(body)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 throw RawgException(RawgError.Parse)
             }

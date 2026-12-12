@@ -29,4 +29,9 @@
     <string name="widget_no_budget">未设置预算</string>
     <string name="widget_loading">加载中…</string>
     <string name="widget_error">无法加载小组件数据</string>
+    <string name="widget_unlock">打开 SubMark 解锁查看</string>
+    <string name="widget_rates_partial">部分汇率缺失，金额不完整</string>
+    <string name="widget_rates_missing">缺少汇率，预算进度不可用</string>
+    <string name="widget_no_spending">无支出</string>
+    <string name="widget_unavailable">不可用</string>
 </resources>

@@ -86,22 +86,19 @@ class AiSettingsViewModel @Inject constructor(
         endpointOverride.value = null
         modelOverride.value = null
         viewModelScope.launch {
-            settings.update {
-                it.copy(
-                    integrations = it.integrations.copy(
-                        aiProvider = provider,
-                        aiEndpoint = null,
-                        aiModel = null,
-                    ),
-                )
-            }
+            keySet.value = service.changeTarget { it.copy(aiProvider = provider, aiEndpoint = null, aiModel = null) }
         }
     }
 
     fun setEndpoint(endpoint: String) {
         endpointOverride.value = endpoint
         viewModelScope.launch {
-            settings.update { it.copy(integrations = it.integrations.copy(aiEndpoint = endpoint.trim().takeIf { e -> e.isNotEmpty() })) }
+            val url = endpoint.trim().ifEmpty { null }
+            if (url != null && !io.github.submark.core.data.network.HostRules.allowed(url)) {
+                keySet.value = false
+                return@launch
+            }
+            keySet.value = service.changeTarget { it.copy(aiEndpoint = url) }
         }
     }
 
@@ -112,21 +109,31 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
+    private fun validEndpoint(): Boolean {
+        val url = endpointOverride.value?.trim().orEmpty()
+        if (url.isEmpty() || io.github.submark.core.data.network.HostRules.allowed(url)) return true
+        messagesCh.trySend(SnackbarMessage(UiText.res(R.string.integrations_error_invalid_url)))
+        return false
+    }
+
     fun setKey(key: String) {
+        if (key.isNotBlank() && !validEndpoint()) return
         viewModelScope.launch {
-            if (key.isBlank()) {
-                service.clearApiKey()
-                keySet.value = false
-            } else {
-                service.setApiKey(key)
-                keySet.value = true
+            val message = try {
+                if (key.isBlank()) service.clearApiKey() else service.setApiKey(key)
+                keySet.value = key.isNotBlank()
+                R.string.integrations_ai_key_saved
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                R.string.integrations_error_generic
             }
-            messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_ai_key_saved)))
+            messagesCh.send(SnackbarMessage(UiText.res(message)))
         }
     }
 
     fun testConnection() {
-        if (testing.value) return
+        if (testing.value || !validEndpoint()) return
         viewModelScope.launch {
             testing.value = true
             service.testConnection()

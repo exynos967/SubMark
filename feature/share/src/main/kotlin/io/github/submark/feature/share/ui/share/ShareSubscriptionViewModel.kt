@@ -18,13 +18,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
+import java.time.LocalDate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class ShareUiState(
     val loading: Boolean = true,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val notFound: Boolean = false,
     val subscription: Subscription? = null,
     val category: Category? = null,
@@ -37,7 +38,7 @@ data class ShareUiState(
     /** null until the user enables the QR toggle for the first time (drives the privacy dialog). */
     val qrPrivacyAcknowledged: Boolean = true,
     val includePrivate: Boolean = false,
-    val qrContent: String? = null,
+    val qr: QrPayloadCodec.EncodeResult? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +47,7 @@ class ShareSubscriptionViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val settings: SettingsRepository,
     subscriptions: SubscriptionRepository,
+    time: TimeProvider,
 ) : ViewModel() {
 
     private val route = savedStateHandle.toRoute<ShareSubscriptionRoute>()
@@ -82,7 +84,7 @@ class ShareSubscriptionViewModel @Inject constructor(
             posterStyle = s.share.posterStyle,
         )
         val childCategories = emptyMap<String, Category?>()
-        val qrContent = if (edits.showQr) {
+        val qr = if (edits.showQr) {
             QrPayloadCodec.encode(
                 QrPayloadCodec.fromSubscription(
                     sub = sub,
@@ -107,9 +109,10 @@ class ShareSubscriptionViewModel @Inject constructor(
             posterStyle = edits.posterStyle,
             qrPrivacyAcknowledged = s.share.qrPrivacyAcknowledged,
             includePrivate = includePrivate,
-            qrContent = qrContent,
+            qr = qr,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareUiState())
+    }.combine(time.todayFlow()) { state, today -> state.copy(today = today) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareUiState(today = time.today()))
 
     fun setSharerName(name: String) {
         edit { it.copy(sharerName = name) }

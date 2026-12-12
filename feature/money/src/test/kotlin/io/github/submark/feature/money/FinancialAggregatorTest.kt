@@ -79,6 +79,7 @@ class FinancialAggregatorTest {
         val records = listOf(record("r1", LocalDate.of(2026, 9, 1), currency = "THB"))
         val result = FinancialAggregator.aggregate(records, subs, FinancialDetailFilter.INCLUDE_LIFETIME, "USD", converters)
         assertThat(result.unconvertedCount).isEqualTo(1)
+        assertThat(result.totalSuccessCount).isEqualTo(1)
         assertThat(result.paymentCount).isEqualTo(0)
     }
 
@@ -129,5 +130,16 @@ class FinancialAggregatorTest {
         val converters = mapOf(LocalDate.of(2026, 3, 1) to converter) + mapOf(LocalDate.of(2026, 1, 1) to converter)
         val result = FinancialAggregator.aggregate(records, subs, FinancialDetailFilter.INCLUDE_LIFETIME, "USD", converters)
         assertThat(result.expenseMonths).isEqualTo(2)
+    }
+
+    @Test fun onlyConvertedIndependentExpensesCountAsEstimates() {
+        val date = LocalDate.of(2026, 9, 1)
+        val rates = CurrencyConverter(mapOf("EUR" to BigDecimal("2")), fallbackCodes = setOf("EUR"))
+        val records = listOf(record("a", date, currency = "EUR"), record("b", date),
+            record("c", date, currency = "EUR", source = PaymentSource.BUNDLE_SYNC))
+        val result = FinancialAggregator.aggregate(records, emptyMap(), FinancialDetailFilter.INCLUDE_LIFETIME, "USD", mapOf(date to rates))
+        assertThat(result.fallbackCount).isEqualTo(1)
+        assertThat(result.totalSuccessCount).isEqualTo(2)
+        assertThat(result.total.compareTo(BigDecimal("15"))).isEqualTo(0)
     }
 }

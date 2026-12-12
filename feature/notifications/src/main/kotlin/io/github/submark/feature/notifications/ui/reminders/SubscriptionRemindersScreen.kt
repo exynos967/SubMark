@@ -1,5 +1,7 @@
 package io.github.submark.feature.notifications.ui.reminders
 
+import io.github.submark.core.ui.component.LocalAppLocked
+import io.github.submark.core.ui.component.LocalSecurePolicy
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -199,7 +201,8 @@ internal fun SubscriptionRemindersScreen(
                     }
                 }
                 if (addOpen) {
-                    AlertDialog(
+                    if (!LocalAppLocked.current) AlertDialog(
+                        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
                         onDismissRequest = {
                             addOpen = false
                             newDays = 0

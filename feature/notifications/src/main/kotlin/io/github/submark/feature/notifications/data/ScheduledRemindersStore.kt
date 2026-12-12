@@ -20,6 +20,8 @@ data class ScheduledReminder(
     val triggerAtMillis: Long,
     val kind: String,
     val cycleDueDate: String,
+    // Legacy alarms had no Intent.data and must be canceled even if their time is unchanged.
+    val hasDataUri: Boolean = false,
 )
 
 /**
@@ -52,6 +54,7 @@ fun ReminderTrigger.toScheduled(zone: java.time.ZoneId): ScheduledReminder = Sch
     triggerAtMillis = ReminderTriggers.triggerMillis(this, zone),
     kind = kind.name,
     cycleDueDate = cycleDueDate.toString(),
+    hasDataUri = true,
 )
 
 fun ScheduledReminder.triggerInstant(): Instant = Instant.ofEpochMilli(triggerAtMillis)

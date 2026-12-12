@@ -77,7 +77,8 @@ fun ColorPickerDialog(
         hex = color.toHex().removePrefix("#")
     }
 
-    AlertDialog(
+    if (!LocalAppLocked.current) AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = LocalSecurePolicy.current),
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

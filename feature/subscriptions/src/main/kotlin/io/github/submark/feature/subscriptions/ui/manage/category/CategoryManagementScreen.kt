@@ -1,5 +1,6 @@
 package io.github.submark.feature.subscriptions.ui.manage.category
 
+import io.github.submark.core.ui.component.LocalAppLocked
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -127,7 +128,7 @@ fun CategoryManagementScreen(
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Category?>(null) }
     var pendingHide by remember { mutableStateOf<Category?>(null) }
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(LocalAppLocked.current) { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -139,7 +140,7 @@ fun CategoryManagementScreen(
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.subscriptions_manage_more_actions))
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (!LocalAppLocked.current) DropdownMenu(expanded = menuOpen && !LocalAppLocked.current, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.subscriptions_manage_category_reset_default)) },
                                 leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
@@ -275,7 +276,7 @@ private fun CategoryRow(
     onHide: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(LocalAppLocked.current) { mutableStateOf(false) }
     val accent = colorFromHex(category.colorHex) ?: MaterialTheme.colorScheme.primary
     val name = category.displayName().asString().ifBlank { stringResource(R.string.subscriptions_manage_category_no_name) }
     Card(
@@ -310,7 +311,7 @@ private fun CategoryRow(
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.subscriptions_manage_actions_for, name))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (!LocalAppLocked.current) DropdownMenu(expanded = menu && !LocalAppLocked.current, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(CoreR.string.ui_action_edit)) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },

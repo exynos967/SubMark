@@ -6,23 +6,45 @@ import io.github.submark.core.model.SharedMember
 import io.github.submark.core.model.SplitMode
 import io.github.submark.core.model.Subscription
 import java.math.BigDecimal
-import java.math.MathContext
 import java.math.RoundingMode
 
 /** Per-member share of a shared subscription's per-cycle price. */
 object SplitCalculator {
-    private val MC = MathContext.DECIMAL64
     private val HUNDRED = BigDecimal(100)
     private val RATIO_TOLERANCE = BigDecimal("0.5")
 
     /**
      * The user's (creator's) per-cycle share of [sub], in its currency; the full price when it is not shared or the
-     * sharing setup is incomplete.
+     * sharing setup is incomplete. Null means a fixed amount could not be converted.
      */
-    fun userShare(sub: Subscription, config: SharedConfig?, members: List<SharedMember>): BigDecimal {
+    fun userShare(
+        sub: Subscription, config: SharedConfig?, members: List<SharedMember>, converter: CurrencyConverter,
+        onMissingRate: (String) -> Unit = {},
+    ): BigDecimal? {
         if (!sub.isShared || config == null) return sub.price
         val creator = members.firstOrNull { it.isCreator } ?: return sub.price
-        return shares(sub.price, config.splitMode, members)[creator.id] ?: sub.price
+        var missing = false
+        val normalized = normalizeFixed(members, config.splitMode, sub.currencyCode, converter) {
+            missing = true
+            onMissingRate(it)
+        }
+        if (missing) return null
+        return shares(sub.price, config.splitMode, normalized)[creator.id] ?: sub.price
+    }
+
+    fun normalizeFixed(
+        members: List<SharedMember>, mode: SplitMode, currency: String, converter: CurrencyConverter,
+        onMissingRate: (String) -> Unit,
+    ): List<SharedMember> {
+        if (mode != SplitMode.FIXED_AMOUNT) return members
+        return members.map { member ->
+            val code = member.paymentCurrencyCode ?: return@map member
+            val fixed = member.fixedAmount ?: return@map member
+            if (member.status != MemberStatus.ACTIVE || code == currency || fixed.signum() == 0) return@map member
+            val amount = converter.convert(fixed, code, currency)?.setScale(2, RoundingMode.HALF_UP)
+            if (amount == null) onMissingRate(if (converter.rate(code) == null) code else currency)
+            member.copy(fixedAmount = amount)
+        }
     }
 
     /**
@@ -39,9 +61,13 @@ object SplitCalculator {
                 val each = total.divide(BigDecimal(active.size), scale, RoundingMode.DOWN)
                 active.forEach { result[it.id] = each }
             }
-            SplitMode.RATIO -> active.forEach {
-                val ratio = it.ratioPercent ?: BigDecimal.ZERO
-                result[it.id] = total.multiply(ratio, MC).divide(HUNDRED, scale, RoundingMode.DOWN)
+            SplitMode.RATIO -> {
+                val sum = ratioSum(active)
+                val divisor = if (isRatioValid(active)) sum else HUNDRED
+                active.forEach {
+                    val ratio = (it.ratioPercent ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+                    result[it.id] = total.multiply(ratio).divide(divisor, scale, RoundingMode.DOWN)
+                }
             }
             SplitMode.FIXED_AMOUNT -> active.forEach { result[it.id] = it.fixedAmount ?: BigDecimal.ZERO }
             SplitMode.CREATOR_PAYS -> {
@@ -52,7 +78,7 @@ object SplitCalculator {
         if (mode == SplitMode.EQUAL || mode == SplitMode.RATIO) {
             val remainder = total.setScale(scale, RoundingMode.HALF_UP) - active.sumOf { result.getValue(it.id) }
             val payer = active.firstOrNull { it.isCreator } ?: active.first()
-            if (mode == SplitMode.EQUAL || ratioSum(active).subtract(HUNDRED).abs() <= RATIO_TOLERANCE) {
+            if (mode == SplitMode.EQUAL || isRatioValid(active)) {
                 result[payer.id] = result.getValue(payer.id) + remainder
             }
         }
@@ -62,7 +88,9 @@ object SplitCalculator {
     fun ratioSum(members: List<SharedMember>): BigDecimal =
         members.filter { it.status == MemberStatus.ACTIVE }.sumOf { it.ratioPercent ?: BigDecimal.ZERO }
 
-    fun isRatioValid(members: List<SharedMember>): Boolean = ratioSum(members).subtract(HUNDRED).abs() <= RATIO_TOLERANCE
+    fun isRatioValid(members: List<SharedMember>): Boolean =
+        members.none { it.status == MemberStatus.ACTIVE && (it.ratioPercent?.signum() ?: 0) < 0 } &&
+            ratioSum(members).subtract(HUNDRED).abs() <= RATIO_TOLERANCE
 
     /** Positive = members pay more than the price ("excess"), negative = remaining. */
     fun fixedAmountDifference(total: BigDecimal, members: List<SharedMember>): BigDecimal =

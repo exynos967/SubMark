@@ -39,10 +39,20 @@ class SpendingWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val state = runCatching { WidgetLoader(context).spendingSummary() }.getOrNull()
+        val loader = WidgetLoader(context)
+        val protected = runCatching { loader.isProtected() }.getOrDefault(true)
+        val state = if (protected) null else runCatching { loader.spendingSummary() }.getOrNull()
         provideContent {
             GlanceTheme {
-                if (state == null) {
+                if (protected) {
+                    Box(
+                        GlanceModifier.fillMaxSize().background(GlanceTheme.colors.background)
+                            .clickable(actionStartActivity(openAppIntent(context, null))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(context.getString(R.string.widget_unlock), style = TextStyle(color = GlanceTheme.colors.onBackground))
+                    }
+                } else if (state == null) {
                     Box(
                         GlanceModifier.fillMaxSize().background(GlanceTheme.colors.background),
                         contentAlignment = Alignment.Center,
@@ -86,7 +96,7 @@ private fun Content(context: Context, state: SpendingSummaryState) {
                 )
                 Text(
                     state.projectedThisMonth?.let { MoneyFormatter.format(it, state.defaultCurrencyCode, locale = Locale.getDefault()) }
-                        ?: context.getString(R.string.widget_unknown_date),
+                        ?: context.getString(if (state.spendingRateMissing) R.string.widget_unavailable else R.string.widget_no_spending),
                     style = TextStyle(fontWeight = FontWeight.Bold, color = GlanceTheme.colors.primary),
                     maxLines = 1,
                 )
@@ -107,6 +117,9 @@ private fun Content(context: Context, state: SpendingSummaryState) {
         }
         Spacer(GlanceModifier.height(6.dp))
         val budgetText = when {
+            state.spendingRateMissing && state.projectedThisMonth == null -> context.getString(R.string.widget_rates_missing)
+            state.spendingRateMissing -> context.getString(R.string.widget_rates_partial)
+            state.budgetRateMissing -> context.getString(io.github.submark.core.ui.R.string.ui_budget_rate_missing)
             state.budgetUsage == null -> context.getString(R.string.widget_no_budget)
             state.overBudget -> context.getString(R.string.widget_over_budget)
             else -> context.getString(

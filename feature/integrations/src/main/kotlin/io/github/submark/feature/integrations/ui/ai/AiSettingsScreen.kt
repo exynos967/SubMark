@@ -107,7 +107,7 @@ fun AiSettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    var keyInput by remember { mutableStateOf("") }
+                    var keyInput by remember(state.provider, state.endpoint) { mutableStateOf("") }
                     OutlinedTextField(
                         value = keyInput,
                         onValueChange = { keyInput = it },

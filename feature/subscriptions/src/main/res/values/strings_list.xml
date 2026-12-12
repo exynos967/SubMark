@@ -106,4 +106,6 @@
         <item quantity="one">%1$s and %2$d more</item>
         <item quantity="other">%1$s and %2$d more</item>
     </plurals>
+    <string name="subscriptions_iap_label">In-app purchases</string>
+    <string name="subscriptions_iap_total">In-app purchases %1$s</string>
 </resources>

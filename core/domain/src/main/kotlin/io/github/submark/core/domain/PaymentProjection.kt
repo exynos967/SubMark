@@ -1,10 +1,10 @@
 package io.github.submark.core.domain
 
-import io.github.submark.core.model.Category
+import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentSource
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -30,8 +30,13 @@ data class PaymentOccurrence(
 ) {
     val paid: Boolean get() = payment != null
 
+    val canMarkPaid: Boolean get() = subscription.canMarkPaid(date, paid)
+
     fun isOverdue(today: LocalDate): Boolean = scheduled && !paid && date < today
 }
+
+fun Subscription.canMarkPaid(date: LocalDate, paid: Boolean): Boolean =
+    !paid && renewalType != RenewalType.TRIAL && date == nextPaymentDate
 
 /** Pure computing for payment projections over a date range. */
 object PaymentProjection {
@@ -65,8 +70,8 @@ object PaymentProjection {
 
     /**
      * Build [PaymentOccurrence]s over [from]..[to] from actual payments + projected due dates.
-     * [converter] converts every amount to [defaultCode].
-     * [includeChildren] controls whether bundle children (parentId != null) appear.
+     * [converter] converts forecasts and [paidAmount] converts actual payments to [defaultCode].
+     * [includeChildren] controls future child schedules; independent payments always count.
      */
     fun project(
         subs: List<Subscription>,
@@ -78,19 +83,18 @@ object PaymentProjection {
         converter: CurrencyConverter,
         userShares: Map<String, BigDecimal?> = emptyMap(),
         includeChildren: Boolean = false,
+        paidAmount: (PaymentRecord) -> Money? = { converter.convert(it.amount, it.currencyCode, defaultCode) },
     ): Report {
         val byDate = sortedMapOf<LocalDate, MutableList<PaymentOccurrence>>()
         val subscriptionById = subs.associateBy { it.id }
 
         // ---- Actual success payment records ----
         payments
-            .filter { it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to }
-            .filter { record -> subs.any { it.id == record.subscriptionId } }
+            .filter { it.isExpense && it.paymentDate in from..to }
             .forEach { record ->
                 val sub = subscriptionById[record.subscriptionId] ?: return@forEach
                 if (sub.kind == SubscriptionKind.WISHLIST) return@forEach
-                if (!includeChildren && (sub.parentId != null || record.source == PaymentSource.BUNDLE_SYNC)) return@forEach
-                val defaultAmount = converter.convert(record.amount, record.currencyCode, defaultCode)
+                val defaultAmount = paidAmount(record)
                 byDate.getOrPut(record.paymentDate) { mutableListOf() }.add(
                     PaymentOccurrence(
                         subscription = sub,
@@ -107,8 +111,7 @@ object PaymentProjection {
             .filter { counts(it) }
             .filter { includeChildren || it.parentId == null }
             .forEach { sub ->
-                val userShare = userShares[sub.id]
-                val basePrice = userShare ?: sub.price
+                val basePrice = userShares.getOrDefault(sub.id, sub.price)
                 val cycle = BillingCalculator.cycleLength(sub) ?: return@forEach
                 val anchor = when {
                     sub.isSingleCycle -> sub.nextPaymentDate
@@ -130,31 +133,19 @@ object PaymentProjection {
                     anchor = scheduleAnchor, cycle = cycle, from = lower, to = rangeEnd,
                 ).forEach { date ->
                     val list = byDate.getOrPut(date) { mutableListOf() }
-                    val existing = list.firstOrNull { it.subscription.id == sub.id }
+                    val existing = list.firstOrNull { it.subscription.id == sub.id && it.payment?.kind == PaymentKind.REGULAR }
                     if (existing == null) {
                         list.add(
                             PaymentOccurrence(
                                 subscription = sub,
                                 date = date,
-                                amount = converter.convert(basePrice, sub.currencyCode, defaultCode),
+                                amount = basePrice?.let { converter.convert(it, sub.currencyCode, defaultCode) },
                                 scheduled = true,
                             ),
                         )
                     }
                 }
             }
-
-        // ---- Merge paid records into the scheduled slot when (sub, date) match ----
-        byDate.forEach { (_, list) ->
-            for (i in list.indices) {
-                val item = list[i]
-                if (!item.scheduled || item.paid) continue
-                val matchingPaid = list.firstOrNull { it.paid && it.subscription.id == item.subscription.id }
-                if (matchingPaid != null) {
-                    list[i] = item.copy(payment = matchingPaid.payment, amount = matchingPaid.amount ?: item.amount)
-                }
-            }
-        }
 
         byDate.values.forEach { list ->
             list.sortWith(compareBy<PaymentOccurrence> { it.subscription.name.lowercase() })
@@ -163,6 +154,8 @@ object PaymentProjection {
         val all = byDate.values.flatten()
         return Report(byDate = byDate, paid = paidTotal(all), scheduled = scheduledTotal(all))
     }
+
+    fun windowEnd(periodEnd: LocalDate, today: LocalDate): LocalDate = maxOf(periodEnd, today.plusDays(7))
 
     /** All unpaid occurrences up to [today] + [windowDays] (including overdue ones). */
     fun comingUp(report: Report, today: LocalDate, windowDays: Int = 7): List<PaymentOccurrence> {
@@ -181,7 +174,7 @@ object PaymentProjection {
             .filterKeys { it >= start && it <= today }
             .flatMap { (_, list) -> list }
             .filter { it.paid }
-            .sortedBy { it.date }
+            .sortedWith(compareByDescending<PaymentOccurrence> { it.date }.thenByDescending { it.payment?.createdAt })
     }
 
     /** Monthly paid totals for the trend chart. */

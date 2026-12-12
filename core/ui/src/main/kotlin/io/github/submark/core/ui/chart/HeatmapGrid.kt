@@ -87,6 +87,7 @@ fun HeatmapGrid(
     val levelColors = listOf(emptyColor, color.copy(alpha = 0.35f), color.copy(alpha = 0.65f), color)
     val max = days.maxOfOrNull { it.value } ?: 0.0
     val first = days.firstOrNull()?.date
+    val indices = remember(days) { days.indices.associateBy { days[it].date } }
     val columns = if (first == null) 0 else heatmapCell(first, days.last().date).first + 1
     val currentSelected = rememberUpdatedState(selectedIndex)
     val currentOnSelect = rememberUpdatedState(onSelect)
@@ -124,7 +125,8 @@ fun HeatmapGrid(
                                     val col = (pos.x / cell.toPx()).toInt()
                                     val row = ((pos.y - monthRow.toPx()) / cell.toPx()).toInt()
                                     if (pos.y < monthRow.toPx() || col !in 0 until columns || row !in 0..6) return@detectTapGestures
-                                    val idx = days.indexOfFirst { heatmapCell(first, it.date) == (col to row) }.takeIf { it >= 0 }
+                                    val monday = first.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                                    val idx = indices[monday.plusDays(col * 7L + row)]
                                     currentOnSelect.value?.invoke(if (idx == currentSelected.value) null else idx)
                                 }
                             },

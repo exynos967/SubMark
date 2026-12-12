@@ -14,6 +14,10 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -28,6 +32,9 @@ interface SecretStore {
     suspend fun get(key: String): String?
     suspend fun put(key: String, value: String)
     suspend fun remove(key: String)
+    suspend fun removeAll(keys: Set<String>) {
+        for (key in keys) remove(key)
+    }
     suspend fun clear()
 }
 
@@ -44,9 +51,12 @@ class KeystoreSecretStore @Inject constructor(
     private val file: File get() = File(context.noBackupFilesDir, FILE_NAME)
 
     override suspend fun get(key: String): String? = mutex.withLock {
-        val encoded = readAll()[key] ?: return@withLock null
         try {
+            val encoded = readAll()[key] ?: return@withLock null
             decrypt(encoded)
+        } catch (e: IOException) {
+            Log.w(TAG, "cannot read secrets", e)
+            null
         } catch (e: GeneralSecurityException) {
             Log.w(TAG, "cannot decrypt secret", e)
             null
@@ -57,30 +67,49 @@ class KeystoreSecretStore @Inject constructor(
     }
 
     override suspend fun put(key: String, value: String) = mutex.withLock {
-        writeAll(readAll() + (key to encrypt(value)))
+        val all = readAll()
+        val encrypted = try {
+            encrypt(value)
+        } catch (e: GeneralSecurityException) {
+            throw IOException("cannot encrypt secret", e)
+        }
+        writeAll(all + (key to encrypted))
     }
 
-    override suspend fun remove(key: String) = mutex.withLock {
+    override suspend fun remove(key: String) = removeAll(setOf(key))
+
+    override suspend fun removeAll(keys: Set<String>) = mutex.withLock {
         val all = readAll()
-        if (key in all) writeAll(all - key)
+        if (keys.any(all::containsKey)) writeAll(all - keys)
     }
 
     override suspend fun clear() = mutex.withLock {
-        withContext(Dispatchers.IO) { file.delete() }
-        Unit
+        withContext(Dispatchers.IO) {
+            Files.deleteIfExists(file.toPath())
+            Unit
+        }
     }
 
     private suspend fun readAll(): Map<String, String> = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext emptyMap()
-        runCatching { Json.decodeFromString(mapSerializer, file.readText()) }.getOrElse { emptyMap() }
+        if (Files.notExists(file.toPath())) return@withContext emptyMap()
+        try {
+            Json.decodeFromString(mapSerializer, Files.readAllBytes(file.toPath()).decodeToString(throwOnInvalidSequence = true))
+        } catch (e: IllegalArgumentException) {
+            throw IOException("invalid secret store", e)
+        }
     }
 
     private suspend fun writeAll(values: Map<String, String>) = withContext(Dispatchers.IO) {
-        val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-        tmp.writeText(Json.encodeToString(mapSerializer, values))
-        if (!tmp.renameTo(file)) {
-            file.writeText(tmp.readText())
-            tmp.delete()
+        val tmp = File.createTempFile(FILE_NAME, ".tmp", file.parentFile)
+        try {
+            tmp.outputStream().use {
+                it.write(Json.encodeToString(mapSerializer, values).encodeToByteArray())
+                it.fd.sync()
+            }
+            Files.move(tmp.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            Unit
+        } finally {
+            Files.deleteIfExists(tmp.toPath())
         }
     }
 

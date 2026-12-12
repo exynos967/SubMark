@@ -12,6 +12,16 @@ import io.github.submark.core.database.dao.PaymentDao
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.database.dao.WalletDao
 import io.github.submark.core.domain.CurrencyConverter
+import io.github.submark.core.domain.ExpenseRates
+import io.github.submark.core.model.PaymentRecord
+import io.github.submark.core.model.isExpense
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import io.github.submark.core.model.Currency
 import io.github.submark.core.model.HistoricalRate
 import io.github.submark.core.model.RateMode
@@ -49,6 +59,10 @@ class CurrencyRepository @Inject internal constructor(
     private val tx: TransactionRunner,
 ) {
     private val refreshMutex = Mutex()
+    private val historyVersion = MutableStateFlow(0L)
+    val historicalRateVersion = historyVersion.asStateFlow()
+    private val prefetchMutex = Mutex()
+    private val retryAfter = mutableMapOf<Pair<LocalDate, String>, Long>()
 
     fun observeCurrencies(): Flow<List<Currency>> = dao.observeAll()
 
@@ -85,11 +99,17 @@ class CurrencyRepository @Inject internal constructor(
         }
         if (found.isEmpty() && lastError != null) return DataResult.Failure(DataError.Network(lastError.message))
         val now = time.now()
-        val updated = targets.mapNotNull { c ->
-            found[c.code]?.let { (rate, provider) -> c.copy(usdRate = rate, rateProvider = provider, rateUpdatedAt = now) }
+        tx.run {
+            val current = dao.getAll().associateBy { it.code }
+            var updated = 0
+            for (target in targets) {
+                val (rate, provider) = found[target.code] ?: continue
+                // A manual quote edit may leave AUTO selected. Recheck inside the write transaction.
+                if (current[target.code] != target) continue
+                updated += dao.updateAutoRate(target.code, rate, provider, now)
+            }
+            updated
         }
-        dao.upsertAll(updated)
-        DataResult.Success(updated.size)
     }
 
     /** Current rate for [code] from the first provider that knows it, for the custom-currency form. */
@@ -124,7 +144,7 @@ class CurrencyRepository @Inject internal constructor(
     /** Makes [code] the reporting currency. Rates are USD-based, so nothing is rebased. */
     suspend fun setDefault(code: String): DataResult<Unit> {
         val result = setEnabled(code, true)
-        if (result.isSuccess) settings.update { it.copy(money = it.money.copy(defaultCurrencyCode = code)) }
+        if (result.isSuccess) settings.update { it.copy(money = it.money.withDefaultCurrency(code)) }
         return result
     }
 
@@ -200,22 +220,110 @@ class CurrencyRepository @Inject internal constructor(
         return dao.getHistorical(date, code)?.usdRate ?: currency?.usdRate
     }
 
-    /** Converter with rates as of [date] for every known currency (missing ones fall back to current). */
+    /** Local reads never wait for the provider or the prefetch lock. */
+    suspend fun cachedHistoricalConverter(date: LocalDate): CurrencyConverter {
+        val currencies = dao.getAll()
+        if (date >= time.today()) return toConverter(currencies)
+        return historical(currencies, dao.getHistoricalRange(date, date))
+    }
+
+    private fun historical(currencies: List<Currency>, rows: List<HistoricalRate>): CurrencyConverter {
+        val cached = rows.associate { it.code to it.usdRate }
+        val fallback = mutableSetOf<String>()
+        val rates = currencies.mapNotNull { c ->
+            val auto = c.rateMode == RateMode.AUTO && c.code != CurrencyConverter.USD
+            val quote = if (auto) cached[c.code] else null
+            val rate = quote ?: c.usdRate ?: return@mapNotNull null
+            if (auto && quote == null) fallback += c.code
+            c.code to rate
+        }.toMap()
+        return CurrencyConverter(rates, fallbackCodes = fallback)
+    }
+
     suspend fun historicalConverter(date: LocalDate): CurrencyConverter {
         val currencies = dao.getAll()
         if (date >= time.today()) return toConverter(currencies)
-        val autoCodes = currencies.filter { it.rateMode == RateMode.AUTO && it.code != CurrencyConverter.USD }.map { it.code }.toSet()
-        var cached = dao.getHistoricalRange(date, date).associate { it.code to it.usdRate }
-        val missingEnabled = currencies.filter { it.isEnabled && it.code in autoCodes && it.code !in cached }.map { it.code }.toSet()
-        if (missingEnabled.isNotEmpty()) {
-            fetchAndCache(date, missingEnabled)
-            cached = dao.getHistoricalRange(date, date).associate { it.code to it.usdRate }
+        val rows = dao.getHistoricalRange(date, date)
+        val missing = currencies.filter { it.isEnabled && it.rateMode == RateMode.AUTO }
+            .map { it.code }.toSet() - CurrencyConverter.USD - rows.map { it.code }.toSet()
+        if (missing.isEmpty()) return historical(currencies, rows)
+        fetchAndCache(date, missing)
+        return cachedHistoricalConverter(date)
+    }
+
+    data class RatedPayments(val records: List<PaymentRecord>, val rates: ExpenseRates)
+
+    /** Keep the local snapshot independent of the lifetime of any individual UI recomposition. */
+    fun observeRatedPayments(
+        payments: Flow<List<PaymentRecord>>,
+        code: String,
+        today: LocalDate,
+        scope: CoroutineScope,
+        onProgress: (Int?) -> Unit = {},
+    ): Flow<RatedPayments> = combine(payments, observeCurrencies(), historicalRateVersion) { records, currencies, _ ->
+        val foreign = records.filter { it.isExpense && it.currencyCode != code && it.paymentDate < today }
+            .groupBy { it.paymentDate }
+        val cached = if (foreign.isEmpty()) emptyMap() else
+            dao.getHistoricalRange(foreign.keys.min(), foreign.keys.max()).groupBy { it.date }
+        val current = toConverter(currencies)
+        val rates = ExpenseRates.load(records, code) { date ->
+            if (date >= today) current else historical(currencies, cached[date].orEmpty())
         }
-        val rates = currencies.mapNotNull { c ->
-            val rate = if (c.code in autoCodes) cached[c.code] ?: c.usdRate else c.usdRate
-            rate?.let { c.code to it }
-        }.toMap()
-        return CurrencyConverter(rates)
+        val auto = currencies.filter { it.rateMode == RateMode.AUTO }.map { it.code }.toSet() - CurrencyConverter.USD
+        val missing = foreign.mapValues { (date, rows) ->
+            (rows.map { it.currencyCode } + code).intersect(auto) - cached[date].orEmpty().map { it.code }.toSet()
+        }.filterValues { it.isNotEmpty() }
+        if (missing.isNotEmpty()) prefetchHistoricalDates(missing, scope, onProgress)
+        RatedPayments(records, rates)
+    }
+
+    // Claim work before launching so even simultaneous subscribers share a single lookup.
+    private val inFlight = mutableSetOf<Pair<LocalDate, String>>()
+
+    private fun prefetchHistoricalDates(
+        missing: Map<LocalDate, Set<String>>,
+        scope: CoroutineScope,
+        onProgress: (Int?) -> Unit,
+    ) {
+        val pending = synchronized(inFlight) {
+            val now = time.elapsedRealtimeMs()
+            retryAfter.entries.removeAll { it.value <= now }
+            missing.mapValues { (date, codes) ->
+                codes.filterTo(mutableSetOf()) { code ->
+                    val key = date to code
+                    key !in retryAfter && inFlight.add(key)
+                }
+            }.filterValues { it.isNotEmpty() }
+        }
+        if (pending.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            onProgress(0)
+            pending.entries.forEachIndexed { index, (date, codes) ->
+                prefetchMutex.withLock {
+                    val wanted = codes - dao.getHistoricalRange(date, date).map { it.code }.toSet()
+                    if (wanted.isNotEmpty() && fetchAndCache(date, wanted) < wanted.size) {
+                        val absent = wanted - dao.getHistoricalRange(date, date).map { it.code }.toSet()
+                        synchronized(inFlight) {
+                            absent.forEach { retryAfter[date to it] = time.elapsedRealtimeMs() + 60_000L }
+                        }
+                    }
+                }
+                onProgress((index + 1) * 100 / pending.size)
+            }
+        }.invokeOnCompletion { cause ->
+            synchronized(inFlight) {
+                pending.forEach { (date, codes) -> codes.forEach { inFlight.remove(date to it) } }
+            }
+            // Another screen may have joined the request just before its owner was cleared.
+            if (cause is CancellationException) historyVersion.update { it + 1 }
+            onProgress(null)
+        }
+    }
+
+    private suspend fun storeHistorical(rows: List<HistoricalRate>) {
+        if (rows.isEmpty()) return
+        dao.upsertHistorical(rows)
+        historyVersion.update { it + 1 }
     }
 
     /**
@@ -236,7 +344,7 @@ class CurrencyRepository @Inject internal constructor(
         }
         if (ranged != null) {
             val rows = fillDays(ranged, from, to).flatMap { (day, snapshot) -> snapshot.toRows(day, knownCodes) }
-            dao.upsertHistorical(rows)
+            if (rows.isEmpty()) historyVersion.update { it + 1 } else storeHistorical(rows)
             onProgress(days, days)
             return DataResult.Success(rows.size)
         }
@@ -249,6 +357,7 @@ class CurrencyRepository @Inject internal constructor(
             stored += count
             onProgress(index + 1, dates.size)
         }
+        historyVersion.update { it + 1 }
         return if (failures == dates.size && dates.isNotEmpty()) {
             DataResult.Failure(DataError.Network(null))
         } else {
@@ -259,9 +368,13 @@ class CurrencyRepository @Inject internal constructor(
     /** Drops cache rows fetched more than six months ago. */
     suspend fun cleanupHistorical() {
         dao.deleteHistoricalFetchedBefore(time.today().minusMonths(CACHE_MONTHS).atStartOfDay(time.zone()).toInstant())
+        historyVersion.update { it + 1 }
     }
 
-    suspend fun clearHistorical() = dao.clearHistorical()
+    suspend fun clearHistorical() {
+        dao.clearHistorical()
+        historyVersion.update { it + 1 }
+    }
 
     // ---- internals ----
 
@@ -277,9 +390,8 @@ class CurrencyRepository @Inject internal constructor(
         if (rate.signum() <= 0 || rate >= MAX_RATE) abort(InvalidReason.RATE_OUT_OF_RANGE)
     }
 
-    /** Fetches [date] from the sources in order until [wanted] is covered; caches all known codes. */
+    /** Fetches [date] from the sources in order until [wanted] is covered; never overwrite a higher-priority quote. */
     private suspend fun fetchAndCache(date: LocalDate, wanted: Set<String>): Int {
-        val knownCodes = dao.getAll().map { it.code }.toSet()
         val missing = wanted.toMutableSet()
         var stored = 0
         for (source in sources) {
@@ -289,8 +401,8 @@ class CurrencyRepository @Inject internal constructor(
             } catch (e: IOException) {
                 continue
             }
-            val rows = snapshot.toRows(date, knownCodes)
-            dao.upsertHistorical(rows)
+            val rows = snapshot.toRows(date, missing)
+            storeHistorical(rows)
             stored += rows.size
             missing.removeAll(snapshot.usdRates.keys)
         }
@@ -306,7 +418,7 @@ class CurrencyRepository @Inject internal constructor(
     /** Carries the last business-day snapshot forward over weekends and holidays. */
     private fun fillDays(snapshots: List<RateSnapshot>, from: LocalDate, to: LocalDate): List<Pair<LocalDate, RateSnapshot>> {
         val byDate = snapshots.associateBy { it.date }
-        var current: RateSnapshot? = snapshots.firstOrNull()
+        var current = snapshots.filter { it.date <= from }.maxByOrNull { it.date }
         return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }.mapNotNull { day ->
             byDate[day]?.let { current = it }
             current?.let { day to it }

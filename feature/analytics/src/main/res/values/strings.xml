@@ -48,7 +48,6 @@
     <string name="analytics_heatmap_total">Total</string>
     <string name="analytics_heatmap_average">Average</string>
     <string name="analytics_heatmap_peak_day">Peak day</string>
-    <string name="analytics_heatmap_day_details">%1$s</string>
     <string name="analytics_heatmap_count_label">Payments</string>
     <string name="analytics_heatmap_level_none">None</string>
     <string name="analytics_heatmap_level_low">Low</string>

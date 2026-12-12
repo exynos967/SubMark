@@ -22,6 +22,7 @@ import io.github.submark.feature.backup.data.BackupManifest
 import io.github.submark.feature.backup.data.BackupRunner
 import io.github.submark.feature.backup.data.BackupScheduler
 import io.github.submark.feature.backup.ui.common.toUiText
+import io.github.submark.feature.backup.ui.common.backupErrorText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +62,7 @@ class ProfileDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     savedState: SavedStateHandle,
     private val dao: BackupDao,
+    private val session: io.github.submark.core.data.settings.AuthSession,
     private val runner: BackupRunner,
     private val scheduler: BackupScheduler,
     private val secrets: SecretStore,
@@ -126,7 +128,7 @@ class ProfileDetailViewModel @Inject constructor(
                 is DataResult.Success -> extra.value = extra.value.copy(remote = result.value, remoteLoading = false)
                 is DataResult.Failure -> {
                     extra.value = extra.value.copy(remote = null, remoteLoading = false)
-                    snackbar.send(SnackbarMessage(UiText.res(R.string.backup_error_network, result.error.toString())))
+                    snackText(result.error.backupErrorText())
                 }
             }
         }
@@ -204,6 +206,10 @@ class ProfileDetailViewModel @Inject constructor(
     private fun launchRestore(manifest: BackupManifest, mode: RestoreMode, password: String?) {
         val profile = state.value.profile ?: cachedProfile ?: return
         viewModelScope.launch {
+            manifest.validationFailure(profile.encrypt)?.let {
+                snackText(it.toUiText())
+                return@launch
+            }
             if (manifest.encrypted && password == null && profileId?.let { secrets.get(SecretKeys.backupEncryption(it)) == null } != false) {
                 extra.value = extra.value.copy(passwordPrompt = manifest)
                 pendingMode = mode
@@ -224,6 +230,7 @@ class ProfileDetailViewModel @Inject constructor(
     }
 
     private suspend fun runRestore(profile: BackupProfile, manifest: BackupManifest, mode: RestoreMode, password: String?) {
+        if (!session.unlocked) return
         if (extra.value.busy) return
         extra.value = extra.value.copy(busy = true)
         when (val outcome = runner.restore(profile, manifest, mode, password)) {

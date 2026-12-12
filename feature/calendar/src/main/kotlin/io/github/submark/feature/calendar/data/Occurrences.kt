@@ -5,8 +5,9 @@ import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
-import io.github.submark.core.model.RenewalType
+import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.isExpense
+import io.github.submark.core.domain.canMarkPaid
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -29,9 +30,7 @@ data class Occurrence(
     val paid: Boolean get() = payment != null
 
     val canMarkPaid: Boolean
-        get() = !paid &&
-            subscription.renewalType != RenewalType.TRIAL &&
-            date == subscription.nextPaymentDate
+        get() = subscription.canMarkPaid(date, paid)
 
     fun isOverdue(today: LocalDate): Boolean = scheduled && !paid && date < today
 }
@@ -61,23 +60,22 @@ object OccurrenceProjector {
         }
         val anchor = sub.cycleAnchorDate ?: BillingCalculator.firstBillingDate(sub)
         val cycle = BillingCalculator.cycleLength(sub) ?: return emptyList()
-        val next = sub.nextPaymentDate
+        val next = sub.nextPaymentDate ?: return emptyList()
         val end = sub.endDate
         if (end != null && from > end) return emptyList()
         val upper = if (end != null) minOf(to, end) else to
         // Outstanding dues only: occurrences at and after the stored next date (earlier
         // occurrences were either paid — payment records carry them — or auto-marked).
-        val lower = if (next != null && next > from) next else from
+        val lower = if (next > from) next else from
         if (lower > upper) return emptyList()
-        val nextMatchesAnchor = next != null &&
-            BillingCalculator.occurrencesBetween(anchor, cycle, next, next).isNotEmpty()
-        val scheduleAnchor = if (next != null && next <= upper && !nextMatchesAnchor) next else anchor
+        val nextMatchesAnchor = BillingCalculator.occurrencesBetween(anchor, cycle, next, next).isNotEmpty()
+        val scheduleAnchor = if (next <= upper && !nextMatchesAnchor) next else anchor
         return BillingCalculator.occurrencesBetween(scheduleAnchor, cycle, lower, upper)
     }
 
     /**
      * Merges projected due dates with success payment records over [from]..[to].
-     * [converter] converts every amount to [defaultCode]; [userShares] = sub id -> user share
+     * [converter] converts forecasts and [paidAmount] converts actual payments to [defaultCode]; [userShares] = sub id -> user share
      * price (subscriptions where payments count only the user's part).
      */
     fun project(
@@ -90,10 +88,11 @@ object OccurrenceProjector {
         userShares: Map<String, BigDecimal?> = emptyMap(),
         categoriesById: Map<String, Category> = emptyMap(),
         includeChildren: Boolean = false,
+        paidAmount: (PaymentRecord) -> Money? = { converter.convert(it.amount, it.currencyCode, defaultCode) },
     ): Map<LocalDate, List<Occurrence>> {
         val result = sortedMapOf<LocalDate, MutableList<Occurrence>>()
         val countable = payments.filter {
-            it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to
+            it.isExpense && it.paymentDate in from..to
         }
         val subsById = subs.associateBy { it.id }
 
@@ -103,7 +102,7 @@ object OccurrenceProjector {
                 // Wishlist purchases and payments of paused items still count as spending records.
             }
             val resolved = sub ?: orphanSubscription(record)
-            val amount = converter.convert(record.amount, record.currencyCode, defaultCode)
+            val amount = paidAmount(record)
             result.getOrPut(record.paymentDate) { mutableListOf() }.add(
                 Occurrence(
                     subscription = resolved,
@@ -118,22 +117,17 @@ object OccurrenceProjector {
         subs.filter { isProjectable(it) }
             .filter { it.parentId == null || includeChildren }
             .forEach { sub ->
-                val basePrice = userShares[sub.id] ?: sub.price
+                val basePrice = userShares.getOrDefault(sub.id, sub.price)
                 dueDates(sub, from, to).forEach { date ->
                     val list = result.getOrPut(date) { mutableListOf() }
-                    val existing = list.firstOrNull { it.subscription.id == sub.id }
-                    if (existing != null) {
-                        val index = list.indexOf(existing)
-                        list[index] = existing.copy(
-                            amount = existing.amount ?: converter.convert(basePrice, sub.currencyCode, defaultCode),
-                        )
-                    } else {
+                    val existing = list.firstOrNull { it.subscription.id == sub.id && it.payment?.kind == PaymentKind.REGULAR }
+                    if (existing == null) {
                         list.add(
                             Occurrence(
                                 subscription = sub,
                                 category = categoriesById[sub.categoryId],
                                 date = date,
-                                amount = converter.convert(basePrice, sub.currencyCode, defaultCode),
+                                amount = basePrice?.let { converter.convert(it, sub.currencyCode, defaultCode) },
                                 scheduled = true,
                             ),
                         )

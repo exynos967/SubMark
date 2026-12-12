@@ -1,5 +1,6 @@
 package io.github.submark.feature.integrations.panel.ui.edit
 
+import io.github.submark.core.data.network.HostRules
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import javax.inject.Inject
 
 data class ServiceEditUiState(
@@ -29,6 +32,7 @@ data class ServiceEditUiState(
     val username: String = "",
     val password: String = "",
     val apiKey: String = "",
+    val useApiKey: Boolean = false,
     val hasStoredPassword: Boolean = false,
     val hasStoredApiKey: Boolean = false,
     val enabled: Boolean = true,
@@ -46,12 +50,31 @@ data class ServiceEditUiState(
 ) {
     val isEdit: Boolean get() = id != null
 
+    internal fun edited(next: ServiceEditUiState): ServiceEditUiState {
+        val same = type == next.type && useApiKey == next.useApiKey && username.trim() == next.username.trim() &&
+            HostRules.target(url, type != ServiceType.CLASH) == HostRules.target(next.url, next.type != ServiceType.CLASH)
+        if (same) return next
+        val cleared = next.copy(password = "", apiKey = "", hasStoredPassword = false, hasStoredApiKey = false)
+        return when {
+            type != next.type -> cleared.copy(url = "", username = "", useApiKey = false)
+            type == ServiceType.CLASH -> cleared.copy(url = editedFeedUrl(url, next.url))
+            else -> cleared
+        }
+    }
+
+    internal val credentialsReady: Boolean get() = when {
+        type != ServiceType.EMBY -> true
+        useApiKey -> apiKey.isNotBlank() || hasStoredApiKey
+        else -> username.isNotBlank() && (password.isNotBlank() || hasStoredPassword)
+    }
+
     fun form(): ServiceConnectionForm = ServiceConnectionForm(
         id = id,
         name = name,
         type = type,
         url = url,
-        username = username.ifBlank { null },
+        useApiKey = useApiKey,
+        username = if (useApiKey) null else username.ifBlank { null },
         password = password.ifBlank { null },
         apiKey = apiKey.ifBlank { null },
         enabled = enabled,
@@ -59,6 +82,30 @@ data class ServiceEditUiState(
         refreshIntervalMinutes = intervalMinutes.toIntOrNull() ?: PanelRepository.DEFAULT_REFRESH_INTERVAL_MINUTES,
         colorHex = colorHex,
     )
+}
+
+/** Editing the authority of a feed must not forward its private suffix to a different origin. */
+private fun editedFeedUrl(previous: String, input: String): String {
+    val old = previous.toHttpUrlOrNull() ?: return input
+    val origin = HostRules.redacted(input, hidePath = true)
+    if (origin == HostRules.redacted(previous, hidePath = true)) return input
+
+    val privateParts = old.privateFeedParts()
+    if (privateParts.isEmpty()) return input
+    val next = input.toHttpUrlOrNull() ?: return ""
+    return if (next.privateFeedParts().any { it in privateParts }) origin else input
+}
+
+// A feed token can be a path segment or a query value; compare decoded parts, not raw strings.
+private fun HttpUrl.privateFeedParts(): Set<String> = buildSet {
+    add(username)
+    add(password)
+    add(fragment.orEmpty())
+    addAll(pathSegments)
+    for (index in 0 until querySize) {
+        add(queryParameterValue(index)?.takeIf { it.isNotEmpty() } ?: queryParameterName(index))
+    }
+    remove("")
 }
 
 enum class ServiceFieldError { NAME_REQUIRED, URL_REQUIRED, URL_INVALID, AUTH_REQUIRED, INTERVAL_INVALID }
@@ -94,6 +141,7 @@ class ServiceEditViewModel @Inject constructor(
                     _events.send(ServiceEditEvent.Saved)
                     return@launch
                 }
+                val useKey = !repository.serviceApiKey(id).isNullOrBlank()
                 ServiceEditUiState(
                     loading = false,
                     id = connection.id,
@@ -103,8 +151,9 @@ class ServiceEditViewModel @Inject constructor(
                     username = connection.username.orEmpty(),
                     password = "",
                     apiKey = "",
-                    hasStoredPassword = !repository.servicePassword(id).isNullOrBlank(),
-                    hasStoredApiKey = !repository.serviceApiKey(id).isNullOrBlank(),
+                    hasStoredPassword = !useKey && !repository.servicePassword(id).isNullOrBlank(),
+                    useApiKey = useKey,
+                    hasStoredApiKey = useKey,
                     enabled = connection.enabled,
                     autoRefresh = connection.autoRefresh,
                     intervalMinutes = connection.refreshIntervalMinutes.toString(),
@@ -118,7 +167,8 @@ class ServiceEditViewModel @Inject constructor(
     }
 
     fun update(transform: (ServiceEditUiState) -> ServiceEditUiState) {
-        _state.value = transform(_state.value).copy(fieldError = null)
+        val current = _state.value
+        _state.value = current.edited(transform(current)).copy(fieldError = null)
     }
 
     fun testConnection() {
@@ -135,6 +185,8 @@ class ServiceEditViewModel @Inject constructor(
                 _events.send(ServiceEditEvent.TestSuccess)
             } catch (e: PanelFetchException) {
                 _events.send(ServiceEditEvent.Message(e.reason))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
@@ -157,6 +209,10 @@ class ServiceEditViewModel @Inject constructor(
                 repository.saveService(s.form())
                 _state.value = _state.value.copy(saving = false, completed = true)
                 _events.send(ServiceEditEvent.Saved)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(saving = false)
             }
@@ -173,6 +229,10 @@ class ServiceEditViewModel @Inject constructor(
                 repository.deleteService(id)
                 _state.value = _state.value.copy(deleting = false, completed = true)
                 _events.send(ServiceEditEvent.Saved)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(deleting = false)
             }
@@ -186,12 +246,8 @@ class ServiceEditViewModel @Inject constructor(
             ServiceType.CLASH -> s.url.trim()
             ServiceType.EMBY -> EmbyClient.normalizeBase(s.url)
         } ?: return ServiceFieldError.URL_INVALID
-        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) return ServiceFieldError.URL_INVALID
-        if (s.type == ServiceType.EMBY) {
-            val hasKey = s.apiKey.isNotBlank() || s.hasStoredApiKey
-            val hasLogin = (s.username.isNotBlank()) && (s.password.isNotBlank() || s.hasStoredPassword)
-            if (!hasKey && !hasLogin) return ServiceFieldError.AUTH_REQUIRED
-        }
+        if (!HostRules.allowed(normalized)) return ServiceFieldError.URL_INVALID
+        if (!s.credentialsReady) return ServiceFieldError.AUTH_REQUIRED
         val interval = s.intervalMinutes.toIntOrNull()
         if (!forTest && s.autoRefresh && (interval == null || interval < PanelRepository.MIN_REFRESH_INTERVAL_MINUTES)) {
             return ServiceFieldError.INTERVAL_INVALID

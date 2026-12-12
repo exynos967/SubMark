@@ -12,7 +12,7 @@ import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.CostCalculator
 import io.github.submark.core.domain.CurrencyConverter
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.ui.format.UiText
 import io.github.submark.feature.money.data.MoneyEnv
 import io.github.submark.feature.money.data.MoneyEnvSource
@@ -36,6 +36,7 @@ data class FinRange(val from: LocalDate, val to: LocalDate)
 
 data class FinancialDetailUiState(
     val loading: Boolean = true,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
     val period: FinPeriod = FinPeriod.MONTH,
     val filter: FinancialDetailFilter = FinancialDetailFilter.INCLUDE_LIFETIME,
     val customFrom: LocalDate = LocalDate.MIN,
@@ -62,8 +63,9 @@ class FinancialDetailViewModel @Inject constructor(
     envSource: MoneyEnvSource,
 ) : ViewModel() {
     private val period = MutableStateFlow(FinPeriod.MONTH)
-    private val customFrom = MutableStateFlow(time.today())
-    private val customTo = MutableStateFlow(time.today())
+    private val today = MutableStateFlow(time.today())
+    private val customFrom = MutableStateFlow(today.value)
+    private val customTo = MutableStateFlow(today.value)
     private val progress = MutableStateFlow(0 to 0)
     /** Progress is only shown once a conversion turns out to be slow, so quick period switches do not flash it. */
     private val progressShown = MutableStateFlow(false)
@@ -80,10 +82,12 @@ class FinancialDetailViewModel @Inject constructor(
         },
         settings.settings,
         envSource.observe(),
-    ) { (p, cf, ct), inputs, s, env ->
+        today,
+    ) { (p, cf, ct), inputs, s, env, day ->
         FinancialDetailUiState(
             loading = inputs.result == null && inputs.error == null,
             period = p,
+            today = day,
             filter = s.money.financialDetailFilter,
             customFrom = cf,
             customTo = ct,
@@ -106,7 +110,12 @@ class FinancialDetailViewModel @Inject constructor(
     )
 
     init {
-        recompute()
+        viewModelScope.launch {
+            time.todayFlow().collect { day ->
+                today.value = day
+                recompute()
+            }
+        }
     }
 
     fun setPeriod(p: FinPeriod) {
@@ -159,7 +168,7 @@ class FinancialDetailViewModel @Inject constructor(
         progress.value = 0 to 0
 
         val subs = subscriptions.getAll().associateBy { it.id }
-        val records = payments.observeBetween(from, to).first().filter { it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to }
+        val records = payments.observeBetween(from, to).first().filter { it.isExpense && it.paymentDate in from..to }
 
         val convertedConverters: MutableMap<LocalDate, CurrencyConverter> = LinkedHashMap()
         val dates = records.map { it.paymentDate }.distinct().sorted()
@@ -176,13 +185,13 @@ class FinancialDetailViewModel @Inject constructor(
     /** Recurring cost per month at current prices, counting only the user's share of shared subscriptions. */
     private suspend fun computeTheoretical(
         items: List<io.github.submark.core.model.Subscription>,
-        userShares: Map<String, BigDecimal>,
+        userShares: Map<String, BigDecimal?>,
         defaultCode: String,
     ): BigDecimal? {
         val converter = currencies.converter()
         var acc: BigDecimal? = null
         items.forEach { sub ->
-            val monthly = CostCalculator.monthlyOf(sub, userShares[sub.id] ?: sub.price) ?: return@forEach
+            val monthly = CostCalculator.monthlyOf(sub, userShares.getOrDefault(sub.id, sub.price) ?: return@forEach) ?: return@forEach
             val converted = converter.convert(monthly, sub.currencyCode, defaultCode) ?: return@forEach
             acc = (acc ?: BigDecimal.ZERO) + converted
         }
@@ -191,16 +200,16 @@ class FinancialDetailViewModel @Inject constructor(
 
     private fun rangeFor(p: FinPeriod, cf: LocalDate, ct: LocalDate): Pair<LocalDate, LocalDate> = when (p) {
         FinPeriod.MONTH -> {
-            val m = YearMonth.from(time.today())
+            val m = YearMonth.from(today.value)
             m.atDay(1) to m.atEndOfMonth()
         }
         FinPeriod.QUARTER -> {
-            val t = time.today()
+            val t = today.value
             val q = (t.monthValue - 1) / 3 * 3 + 1
             val from = LocalDate.of(t.year, q, 1)
             from to YearMonth.of(t.year, q + 2).atEndOfMonth()
         }
-        FinPeriod.YEAR -> LocalDate.of(time.today().year, 1, 1) to LocalDate.of(time.today().year, 12, 31)
+        FinPeriod.YEAR -> LocalDate.of(today.value.year, 1, 1) to LocalDate.of(today.value.year, 12, 31)
         FinPeriod.CUSTOM -> cf to ct
     }
 }

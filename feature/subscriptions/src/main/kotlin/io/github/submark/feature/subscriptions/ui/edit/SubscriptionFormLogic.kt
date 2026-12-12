@@ -107,6 +107,8 @@ object SubscriptionFormLogic {
     fun endByDuration(start: LocalDate, amount: Int, months: Boolean): LocalDate =
         if (months) start.plusMonths(amount.toLong()) else start.plusDays(amount.toLong())
 
+    fun canChangeKind(base: Subscription?): Boolean = base == null || base.bundleRole == BundleRole.NONE
+
     /** Active fields shown for [categoryId]: global ones plus that category's, in order. */
     fun applicableFields(all: List<CustomFieldWithOptions>, categoryId: String): List<CustomFieldWithOptions> =
         all.filter { it.definition.isActive && (it.definition.categoryId == null || it.definition.categoryId == categoryId) }
@@ -220,7 +222,9 @@ object SubscriptionFormLogic {
             field.definition.id to form.customFieldValues[field.definition.id]?.trim()?.ifEmpty { null }
         }
         val children = if (!isEdit && form.kind == FormKind.BUNDLE) {
-            form.children.map { childDraft(it, subscription, now) }
+            val required = fields.filter { it.definition.isRequired }.map { it.definition.id }.toSet()
+            val inherited = values.filterKeys { it in required }
+            form.children.map { childDraft(it, subscription, now).copy(customFieldValues = inherited) }
         } else {
             emptyList()
         }
@@ -228,7 +232,7 @@ object SubscriptionFormLogic {
             subscription = subscription,
             tagIds = form.tagIds.distinct(),
             customFieldValues = values,
-            generateHistory = !isEdit && kind == SubscriptionKind.REGULAR && form.generateHistory && form.startDate < today,
+            generateHistory = !isEdit && kind == SubscriptionKind.REGULAR && form.renewalType != RenewalType.TRIAL && form.generateHistory && form.startDate < today,
             purchaseWalletId = form.walletId.takeIf { !isEdit && kind == SubscriptionKind.LIFETIME },
             children = children,
             allowDuplicateAppStoreId = allowDuplicate,

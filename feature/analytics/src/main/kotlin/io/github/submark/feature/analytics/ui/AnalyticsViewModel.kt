@@ -15,13 +15,14 @@ import io.github.submark.core.data.settings.SpendingMode
 import io.github.submark.core.data.settings.SummaryPeriod
 import io.github.submark.core.data.settings.TrendPeriod
 import io.github.submark.core.data.time.TimeProvider
-import io.github.submark.core.domain.CurrencyConverter
+import io.github.submark.core.domain.ExpenseRates
+import io.github.submark.core.domain.ConvertedTotal
 import io.github.submark.core.model.Category
 import io.github.submark.core.ui.format.UiText
 import io.github.submark.core.ui.format.displayName
 import io.github.submark.feature.analytics.R
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -66,6 +67,9 @@ data class AnalyticsUiState(
     val currencySymbols: Map<String, String> = emptyMap(),
     val hideDecimalPlaces: Boolean = false,
 
+    val unconvertedCount: Int = 0,
+    val estimatedCount: Int = 0,
+    val categoryExpanded: Boolean = false,
     /** Any successful payments at all in the current mode (drives the no-data state). */
     val hasAnyPayments: Boolean = false,
 
@@ -75,7 +79,8 @@ data class AnalyticsUiState(
     val lifetimeCount: Int = 0,
     val dailyAverage: BigDecimal = BigDecimal.ZERO,
     val annualBudget: BigDecimal? = null,
-    val spentYearToDate: BigDecimal = BigDecimal.ZERO,
+    val budgetRateMissing: Boolean = false,
+    val spentYearToDate: ConvertedTotal = ConvertedTotal(),
 
     // Trend
     val trendBuckets: List<TrendBucket> = emptyList(),
@@ -100,6 +105,53 @@ data class AnalyticsUiState(
     val radar: RadarMetrics? = null,
 )
 
+internal data class ModeSpending(
+    val paid: List<PaidAmount>,
+    val missingDates: List<LocalDate>,
+    val spentYearToDate: ConvertedTotal,
+    val unconvertedCount: Int,
+    val estimatedCount: Int,
+)
+
+internal fun spendingForMode(
+    payments: List<PaymentRecord>,
+    subs: Map<String, Subscription>,
+    mode: SpendingMode,
+    today: LocalDate,
+    rates: ExpenseRates,
+    hasBudget: Boolean,
+): ModeSpending {
+    val spentYtd = rates.yearToDate(payments, today)
+    val kind = if (mode == SpendingMode.LIFETIME) SubscriptionKind.LIFETIME else SubscriptionKind.REGULAR
+    fun belongsToMode(sub: Subscription?): Boolean = when {
+        sub == null -> false
+        sub.parentId != null -> belongsToMode(subs[sub.parentId])
+        else -> sub.kind == kind
+    }
+    val paid = mutableListOf<PaidAmount>()
+    val missingDates = mutableListOf<LocalDate>()
+    var missing = 0
+    var estimated = 0
+    for (record in payments) {
+        if (!record.isExpense) continue
+        val sub = subs[record.subscriptionId]
+        val inMode = belongsToMode(sub)
+        if (!inMode && !(hasBudget && record.paymentDate in today.withDayOfYear(1)..today)) continue
+        val amount = rates.amount(record)
+        if (amount == null) {
+            if (inMode) missingDates += record.paymentDate
+            missing++
+            continue
+        }
+        if (rates.estimated(record)) estimated++
+        if (inMode && sub != null) {
+            val category = if (sub.kind == SubscriptionKind.LIFETIME) "lifetime" else sub.categoryId
+            paid += PaidAmount(record.paymentDate, amount, category)
+        }
+    }
+    return ModeSpending(paid, missingDates, spentYtd, missing, estimated)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AnalyticsViewModel @Inject constructor(
@@ -115,51 +167,41 @@ class AnalyticsViewModel @Inject constructor(
     private val categoryExpandedFlow = MutableStateFlow(false)
     private val rateProgressFlow = MutableStateFlow<Int?>(null)
 
-    init {
-        // Warm the historical-rate cache in the background so per-payment conversion hits cache.
-        // Progress is surfaced as a percent in the header while it runs.
-        viewModelScope.launch {
-            rateProgressFlow.value = 0
-            currencies.preloadRecent(days = 365 * 3) { done, total ->
-                rateProgressFlow.value = if (total > 0) (done * 100 / total).coerceIn(0, 100) else null
-            }
-            rateProgressFlow.value = null
-        }
-    }
-
     private data class Loaded(
         val settings: AppSettings,
         val mode: SpendingMode,
         val today: LocalDate,
         val subs: List<Subscription>,
         val cats: List<Category>,
-        val pays: List<PaymentRecord>,
+        val rated: CurrencyRepository.RatedPayments,
         val curs: List<io.github.submark.core.model.Currency>,
         val categoryExpanded: Boolean,
     )
 
     private val baseState: Flow<AnalyticsUiState> =
-        combine(settings.settings, modeFlow, categoryExpandedFlow) { s, m, expanded -> Triple(s, m, expanded) }
-            .flatMapLatest { (s, modeOverride, expanded) ->
-                combine(
-                    subscriptions.observeAll(),
-                    categories.observeAll(),
-                    payments.observeBetween(LocalDate.of(time.today().year - 2, 1, 1), time.today()),
-                    currencies.observeCurrencies(),
-                ) { subs, cats, pays, curs ->
-                    Loaded(
-                        settings = s,
-                        mode = modeOverride ?: s.overview.mode,
-                        today = time.today(),
-                        subs = subs,
-                        cats = cats,
-                        pays = pays,
-                        curs = curs,
-                        categoryExpanded = expanded,
-                    )
-                }
+        combine(time.todayFlow(), settings.settings, ::Pair).flatMapLatest { (today, s) ->
+            combine(
+                subscriptions.observeAll(),
+                categories.observeAll(),
+                currencies.observeRatedPayments(
+                    payments.observeBetween(LocalDate.of(today.year - 2, 1, 1), today),
+                    s.money.defaultCurrencyCode, today, viewModelScope,
+                ) { rateProgressFlow.value = it },
+                currencies.observeCurrencies(),
+                combine(modeFlow, categoryExpandedFlow, ::Pair),
+            ) { subs, cats, rated, curs, (modeOverride, expanded) ->
+                Loaded(
+                    settings = s,
+                    mode = modeOverride ?: s.overview.mode,
+                    today = today,
+                    subs = subs,
+                    cats = cats,
+                    rated = rated,
+                    curs = curs,
+                    categoryExpanded = expanded,
+                )
             }
-            .flatMapLatest { loaded -> flow { emit(buildState(loaded)) } }
+        }.flatMapLatest { loaded -> flow { emit(buildState(loaded)) } }
 
     val uiState: StateFlow<AnalyticsUiState> = combine(baseState, rateProgressFlow) { state, progress ->
         state.copy(rateProgress = progress)
@@ -171,30 +213,11 @@ class AnalyticsViewModel @Inject constructor(
         val today = loaded.today
         val components = if (mode == SpendingMode.SUBSCRIPTIONS) s.analytics.subscriptionComponents else s.analytics.lifetimeComponents
         val subsById = loaded.subs.associateBy { it.id }
-        val isLifetimeMode = mode == SpendingMode.LIFETIME
-
-        fun modeOf(sub: Subscription?): Boolean = when {
-            sub == null -> false
-            sub.parentId != null -> modeOf(subsById[sub.parentId]) // bundle children follow their parent
-            isLifetimeMode -> sub.kind == SubscriptionKind.LIFETIME
-            else -> sub.kind == SubscriptionKind.REGULAR
-        }
-
-        val modePays = loaded.pays.filter { it.status == PaymentStatus.SUCCESS && modeOf(subsById[it.subscriptionId]) }
         val defaultCode = s.money.defaultCurrencyCode
-
-        // Convert every payment with the historical converter of its date.
-        val convertersByDate = mutableMapOf<LocalDate, CurrencyConverter>()
-        val paid: List<PaidAmount> = modePays.map { p ->
-            val converter = convertersByDate.getOrPut(p.paymentDate) { currencies.historicalConverter(p.paymentDate) }
-            val sub = subsById[p.subscriptionId]
-            val amount = converter.convert(p.amount, p.currencyCode, defaultCode) ?: BigDecimal.ZERO
-            PaidAmount(
-                date = p.paymentDate,
-                amount = amount,
-                categoryKey = categoryKeyOf(sub),
-            )
-        }
+        val spending = spendingForMode(
+            loaded.rated.records, subsById, mode, today, loaded.rated.rates, s.money.annualBudget != null,
+        )
+        val paid = spending.paid
 
         // Financial overview --------------------------------------------------
         val (periodStart, periodEnd) = periodRange(s.analytics.defaultPeriod, today)
@@ -210,15 +233,13 @@ class AnalyticsViewModel @Inject constructor(
                 it.kind == SubscriptionKind.REGULAR
         }
         val lifetimeCount = loaded.subs.count { it.parentId == null && it.kind == SubscriptionKind.LIFETIME }
-        val yearStart = LocalDate.of(today.year, 1, 1)
-        val spentYtd = paid.filter { it.date >= yearStart }.fold(BigDecimal.ZERO) { a, b -> a + b.amount }
 
         // Trend ----------------------------------------------------------------
         val buckets = if (s.analytics.trendPeriod == TrendPeriod.MONTHLY) monthlyTrend(paid, today) else yearlyTrend(paid, today)
         val tStats = trendStats(buckets)
 
         // Heatmap ----------------------------------------------------------------
-        val cells = heatmap(paid, today, yearHeatmapDays(today))
+        val cells = heatmap(paid, today, yearHeatmapDays(today), spending.missingDates)
         val hStats = heatmapStats(cells)
 
         // Category ----------------------------------------------------------------
@@ -236,6 +257,7 @@ class AnalyticsViewModel @Inject constructor(
         val radarTotals = totals.filter { it.categoryKey != "@other" && it.categoryKey != "other" }.take(7)
         val metrics = radarMetrics(radarTotals)
 
+        val annualBudget = s.money.budgetInDefault(currencies.converter())
         return AnalyticsUiState(
             loading = false,
             rateProgress = null,
@@ -246,13 +268,17 @@ class AnalyticsViewModel @Inject constructor(
             defaultCurrencyCode = defaultCode,
             currencySymbols = loaded.curs.associate { it.code to it.symbol },
             hideDecimalPlaces = s.money.hideDecimalPlaces,
-            hasAnyPayments = paid.isNotEmpty(),
+            hasAnyPayments = paid.isNotEmpty() || spending.missingDates.isNotEmpty(),
+            unconvertedCount = spending.unconvertedCount,
+            estimatedCount = spending.estimatedCount,
+            categoryExpanded = loaded.categoryExpanded,
             totalSpending = totalSpending,
             activeCount = activeCount,
             lifetimeCount = lifetimeCount,
             dailyAverage = dailyAverage,
-            annualBudget = s.money.annualBudget,
-            spentYearToDate = spentYtd,
+            annualBudget = annualBudget,
+            budgetRateMissing = s.money.annualBudget != null && annualBudget == null,
+            spentYearToDate = spending.spentYearToDate,
             trendBuckets = buckets,
             trendTotal = tStats.total,
             trendAverage = tStats.average,
@@ -268,13 +294,6 @@ class AnalyticsViewModel @Inject constructor(
             radar = metrics,
         )
     }
-
-    private fun categoryKeyOf(sub: Subscription?): String = when {
-        sub == null -> "other"
-        sub.kind == SubscriptionKind.LIFETIME -> "lifetime"
-        else -> sub.categoryId
-    }
-
 
     fun setMode(mode: SpendingMode) {
         modeFlow.value = mode
