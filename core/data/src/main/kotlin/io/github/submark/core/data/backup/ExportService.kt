@@ -7,6 +7,8 @@ import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.result.TransactionRunner
+import io.github.submark.core.data.result.abort
+import io.github.submark.core.data.secret.SecretStore
 import io.github.submark.core.data.seed.DataSeeder
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.database.dao.ApiBudgetDao
@@ -24,12 +26,20 @@ import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.database.dao.SubscriptionExtrasDao
 import io.github.submark.core.database.dao.TagDao
 import io.github.submark.core.database.dao.WalletDao
-import io.github.submark.core.model.ApiServiceType
+import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
+import io.github.submark.core.model.SecretKeys
+import io.github.submark.core.model.WalletTxnStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.net.URI
+import java.net.URISyntaxException
+import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,6 +70,7 @@ class ExportService @Inject internal constructor(
     private val tx: TransactionRunner,
     private val notifier: ChangeNotifier,
     private val time: TimeProvider,
+    private val secrets: SecretStore,
 ) {
     /** Snapshot of every exported table, read in one transaction for consistency. */
     suspend fun export(): ExportBundle = (tx.run { readBundle() } as DataResult.Success).value
@@ -69,10 +80,15 @@ class ExportService @Inject internal constructor(
     fun decode(text: String): DataResult<ExportBundle> {
         val bundle = try {
             json.decodeFromJsonElement(ExportBundle.serializer(), LegacyExport.upgrade(json.parseToJsonElement(text)))
+        } catch (e: DateTimeParseException) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         } catch (e: SerializationException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         } catch (e: IllegalArgumentException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
+        }
+        if (bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) }) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
         }
         if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
@@ -85,22 +101,94 @@ class ExportService @Inject internal constructor(
      * EXACT clears every covered table first. Counts are rows written per bundle field.
      */
     suspend fun import(bundle: ExportBundle, mode: RestoreMode): DataResult<ImportResult> {
+        if (bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) }) {
+            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
+        }
         if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
         }
+        val obsoleteKeys = mutableSetOf<String>()
         val result = try {
             tx.run {
+                val safe = protectIntegrations(bundle, mode, obsoleteKeys)
                 if (mode == RestoreMode.EXACT) clearCoveredTables()
-                writeBundle(bundle, mode)
+                writeBundle(safe, mode)
             }
         } catch (e: SQLiteException) {
             return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, e.message))
         }
         if (result.isSuccess) {
-            seeder.seed()
-            notifier.notifyChanged(null)
+            try {
+                if (obsoleteKeys.isNotEmpty()) withContext(NonCancellable) { secrets.removeAll(obsoleteKeys) }
+                seeder.seed()
+                notifier.notifyChanged(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return DataResult.Failure(DataError.Storage(e.message))
+            }
         }
         return result
+    }
+
+    /** Compare the final destination IDs before EXACT deletes the local identity evidence. */
+    private suspend fun protectIntegrations(
+        bundle: ExportBundle,
+        mode: RestoreMode,
+        obsolete: MutableSet<String>,
+    ): ExportBundle {
+        val budgets = apiBudgetDao.getAll().associateBy { it.id }
+        val byType = budgets.values.associateBy { it.serviceType }
+        val services = serviceConnectionDao.getAll().associateBy { it.id }
+        val exact = mode == RestoreMode.EXACT
+        val removedBudgets = if (exact) budgets.keys.toMutableSet() else mutableSetOf()
+        val removedServices = if (exact) services.keys.toMutableSet() else mutableSetOf()
+
+        val configs = bundle.apiBudgetConfigs.distinctBy { it.serviceType }.mapNotNull { incoming ->
+            val sameType = byType[incoming.serviceType]
+            if (mode == RestoreMode.MERGE && (sameType != null || incoming.id in budgets)) return@mapNotNull null
+            val cfg = if (mode == RestoreMode.REPLACE_MATCHING && sameType != null) incoming.copy(id = sameType.id) else incoming
+            val old = budgets[cfg.id]
+            val same = old != null && old.serviceType == cfg.serviceType && target(old.baseUrl) == target(cfg.baseUrl)
+            if (same) removedBudgets.remove(cfg.id)
+            if (!same && (exact || old != null)) {
+                obsolete += SecretKeys.apiBudget(cfg.id)
+                cfg.copy(enabled = false)
+            } else cfg
+        }
+        fun forgetService(id: String) {
+            obsolete += SecretKeys.servicePassword(id)
+            obsolete += SecretKeys.serviceApiKey(id)
+        }
+        val connections = bundle.serviceConnections.map { connection ->
+            val old = services[connection.id]
+            val same = old != null && old.type == connection.type && target(old.url) == target(connection.url)
+            if (same) removedServices.remove(connection.id)
+            if (!same && (exact || mode == RestoreMode.REPLACE_MATCHING && old != null)) {
+                forgetService(connection.id)
+                connection.copy(enabled = false, autoRefresh = false)
+            } else connection
+        }
+        removedBudgets.mapTo(obsolete, SecretKeys::apiBudget)
+        removedServices.forEach(::forgetService)
+        return bundle.copy(apiBudgetConfigs = configs, serviceConnections = connections)
+    }
+
+    private fun target(url: String?): String {
+        val raw = url.orEmpty().trim()
+        val uri = try { URI(raw) } catch (_: URISyntaxException) { return raw }
+        val host = uri.host?.lowercase() ?: return raw
+        val scheme = uri.scheme?.lowercase() ?: return raw
+        val defaultPort = if (scheme == "https") 443 else if (scheme == "http") 80 else -1
+        return buildString {
+            append(scheme).append("://")
+            uri.rawUserInfo?.let { append(it).append('@') }
+            append(host)
+            if (uri.port != -1 && uri.port != defaultPort) append(':').append(uri.port)
+            append(uri.rawPath.orEmpty().trimEnd('/'))
+            uri.rawQuery?.let { append('?').append(it) }
+            uri.rawFragment?.let { append('#').append(it) }
+        }
     }
 
     private suspend fun readBundle() = ExportBundle(
@@ -199,21 +287,9 @@ class ExportService @Inject internal constructor(
             .map { st -> tagIdRemap[st.tagId]?.let { st.copy(tagId = it) } ?: st }
             .distinctBy { it.subscriptionId to it.tagId }
 
-        val existingBudgetsByType = if (mode == RestoreMode.EXACT) emptyMap() else apiBudgetDao.getAll().associateBy { it.serviceType }
-        val normalizedBudgets = buildList {
-            val seenTypes = mutableSetOf<ApiServiceType>()
-            for (cfg in b.apiBudgetConfigs) {
-                if (!seenTypes.add(cfg.serviceType)) continue
-                val existing = existingBudgetsByType[cfg.serviceType]
-                if (existing != null && existing.id != cfg.id) {
-                    if (mode == RestoreMode.REPLACE_MATCHING) {
-                        add(cfg.copy(id = existing.id))
-                    }
-                } else {
-                    add(cfg)
-                }
-            }
-        }
+        val existingWallets = if (mode == RestoreMode.MERGE && b.walletTransactions.isNotEmpty()) {
+            walletDao.getAll().associateBy { it.id }
+        } else emptyMap()
 
         put("categories", b.categories, categoryDao::insertIgnoreAll, categoryDao::upsertAll)
         put("tags", normalizedTags, tagDao::insertIgnoreAll, tagDao::upsertAll)
@@ -225,19 +301,36 @@ class ExportService @Inject internal constructor(
         put("currencies", b.currencies, currencyDao::insertIgnoreAll, currencyDao::upsertAll)
         put("wallets", b.wallets, walletDao::insertIgnoreAll, walletDao::upsertAll)
         put("subscriptions", b.subscriptions, subscriptionDao::insertIgnoreAll, subscriptionDao::upsertAll)
+        val subscriptions = subscriptionDao.getAll().associateBy { it.id }
+        for (sub in subscriptions.values) {
+            val parentId = sub.parentId ?: continue
+            val parent = subscriptions[parentId]
+            if (parentId == sub.id || parent == null || parent.parentId != null ||
+                parent.bundleRole != BundleRole.MAIN || sub.bundleRole != BundleRole.CHILD
+            ) abort(InvalidReason.MALFORMED_EXPORT, "invalid subscription parent")
+        }
         put("subscriptionTags", normalizedSubTags, tagDao::insertIgnoreSubscriptionTags, tagDao::upsertSubscriptionTags)
         put("customFieldValues", b.customFieldValues, customFieldDao::insertIgnoreValues, customFieldDao::upsertValues)
         put("subscriptionPhotos", b.subscriptionPhotos, extrasDao::insertIgnorePhotos, extrasDao::upsertPhotos)
         put("customReminders", b.customReminders, extrasDao::insertIgnoreReminders, extrasDao::upsertReminders)
         put("paymentRecords", b.paymentRecords, paymentDao::insertIgnoreAll, paymentDao::upsertAll)
-        put("walletTransactions", b.walletTransactions, walletDao::insertIgnoreTransactions, walletDao::upsertTransactions)
+        put("walletTransactions", b.walletTransactions, { transactions ->
+            val ids = walletDao.insertIgnoreTransactions(transactions)
+            transactions.filterIndexed { index, txn ->
+                ids[index] != -1L && txn.status == WalletTxnStatus.COMMITTED && txn.walletId in existingWallets
+            }.groupBy { it.walletId }.forEach { (id, added) ->
+                val wallet = existingWallets.getValue(id)
+                walletDao.upsert(wallet.copy(balance = wallet.balance + added.sumOf { it.signedDelta }, updatedAt = time.now()))
+            }
+            ids
+        }, walletDao::upsertTransactions)
         put("sharedConfigs", b.sharedConfigs, sharedDao::insertIgnoreConfigs, sharedDao::upsertConfigs)
         put("sharedMembers", b.sharedMembers, sharedDao::insertIgnoreMembers, sharedDao::upsertMembers)
         put("priceMonitors", b.priceMonitors, priceMonitorDao::insertIgnoreAll, priceMonitorDao::upsertAll)
         put("priceRecords", b.priceRecords, priceMonitorDao::insertIgnoreRecords, priceMonitorDao::upsertRecords)
         put("popularRepositories", b.popularRepositories, popularRepositoryDao::insertIgnoreAll, popularRepositoryDao::upsertAll)
         put("iconRepositories", b.iconRepositories, iconRepositoryDao::insertIgnoreAll, iconRepositoryDao::upsertAll)
-        put("apiBudgetConfigs", normalizedBudgets, apiBudgetDao::insertIgnoreAll, apiBudgetDao::upsertAll)
+        put("apiBudgetConfigs", b.apiBudgetConfigs, apiBudgetDao::insertIgnoreAll, apiBudgetDao::upsertAll)
         put("serviceConnections", b.serviceConnections, serviceConnectionDao::insertIgnoreAll, serviceConnectionDao::upsertAll)
         return ImportResult(counts)
     }

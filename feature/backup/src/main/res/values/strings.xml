@@ -33,6 +33,7 @@
     <string name="backup_clear_all_confirm2_title">Are you absolutely sure?</string>
     <string name="backup_clear_all_confirm2_body">All local data will be permanently deleted. Photos and icons will be removed too.</string>
     <string name="backup_clear_all_done">All data deleted</string>
+    <string name="backup_clear_all_failed">Could not delete all data</string>
     <string name="backup_delete">Delete</string>
     <string name="backup_erase">Erase everything</string>
 

@@ -157,6 +157,10 @@ class ServiceEditViewModel @Inject constructor(
                 repository.saveService(s.form())
                 _state.value = _state.value.copy(saving = false, completed = true)
                 _events.send(ServiceEditEvent.Saved)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(saving = false)
             }
@@ -173,6 +177,10 @@ class ServiceEditViewModel @Inject constructor(
                 repository.deleteService(id)
                 _state.value = _state.value.copy(deleting = false, completed = true)
                 _events.send(ServiceEditEvent.Saved)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send(ServiceEditEvent.Message(PanelErrorReason.UNKNOWN))
             } finally {
                 _state.value = _state.value.copy(deleting = false)
             }

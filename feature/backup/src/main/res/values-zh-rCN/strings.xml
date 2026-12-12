@@ -33,6 +33,7 @@
     <string name="backup_clear_all_confirm2_title">确定要继续吗？</string>
     <string name="backup_clear_all_confirm2_body">所有本地数据将被永久删除，照片和图标也会一并移除。</string>
     <string name="backup_clear_all_done">已删除所有数据</string>
+    <string name="backup_clear_all_failed">未能删除全部数据</string>
     <string name="backup_delete">删除</string>
     <string name="backup_erase">全部删除</string>
 

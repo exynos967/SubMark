@@ -104,7 +104,7 @@ class DataManagementViewModel @Inject constructor(
                 withContext(Dispatchers.IO) {
                     val bundle = export.export()
                     val stream = context.contentResolver.openOutputStream(uri) ?: error("no stream")
-                    ExportImport.write(export, bundle, photosDir(), stream)
+                    stream.use { ExportImport.write(export, bundle, photosDir(), it) }
                 }
             }.isSuccess
             _ephemeral.value = _ephemeral.value.copy(busy = false)
@@ -145,16 +145,7 @@ class DataManagementViewModel @Inject constructor(
         val doc = pendingDocument ?: return
         _ephemeral.value = _ephemeral.value.copy(importing = false, busy = true)
         viewModelScope.launch {
-            // Restore any photos the archive brought; the DB import below links them.
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val dir = File(context.filesDir, "photos").apply { mkdirs() }
-                    doc.photos.forEach { (name, bytes) ->
-                        if (ExportImport.isSafeFileName(name)) File(dir, name).writeBytes(bytes)
-                    }
-                }
-            }
-            when (val imported = export.import(doc.bundle, mode)) {
+            when (val imported = ExportImport.restore(doc, mode, photosDir(), export::import)) {
                 is DataResult.Failure -> {
                     _ephemeral.value = _ephemeral.value.copy(busy = false)
                     snack(importErrorText(imported.error))
@@ -215,16 +206,16 @@ class DataManagementViewModel @Inject constructor(
         if (_ephemeral.value.busy) return
         _ephemeral.value = _ephemeral.value.copy(busy = true)
         viewModelScope.launch {
-            runCatching {
-                reset.clearAll()
-                withContext(Dispatchers.IO) {
-                    photosDir().deleteRecursively()
-                    iconsDir().deleteRecursively()
-                    File(context.filesDir, io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR).deleteRecursively()
+            val cleared = reset.clearAll().isSuccess && withContext(Dispatchers.IO) {
+                try {
+                    val staging = File(context.filesDir, io.github.submark.feature.backup.data.BackupRunner.STAGING_DIR)
+                    listOf(photosDir(), iconsDir(), staging).map { it.deleteRecursively() }.all { it }
+                } catch (_: SecurityException) {
+                    false
                 }
             }
             _ephemeral.value = _ephemeral.value.copy(busy = false)
-            snack(UiText.res(R.string.backup_clear_all_done))
+            snack(UiText.res(if (cleared) R.string.backup_clear_all_done else R.string.backup_clear_all_failed))
         }
     }
 

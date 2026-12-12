@@ -114,14 +114,16 @@ class AiSettingsViewModel @Inject constructor(
 
     fun setKey(key: String) {
         viewModelScope.launch {
-            if (key.isBlank()) {
-                service.clearApiKey()
-                keySet.value = false
-            } else {
-                service.setApiKey(key)
-                keySet.value = true
+            val message = try {
+                if (key.isBlank()) service.clearApiKey() else service.setApiKey(key)
+                keySet.value = key.isNotBlank()
+                R.string.integrations_ai_key_saved
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                R.string.integrations_error_generic
             }
-            messagesCh.send(SnackbarMessage(UiText.res(R.string.integrations_ai_key_saved)))
+            messagesCh.send(SnackbarMessage(UiText.res(message)))
         }
     }
 
