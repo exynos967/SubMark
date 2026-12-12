@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -32,7 +33,11 @@ class PosterStorage @Inject constructor(
 ) {
 
     /** Inserts the bitmap into Pictures/SubMark. */
-    suspend fun saveToGallery(bitmap: Bitmap, displayName: String): PosterSaveResult = withContext(Dispatchers.IO) {
+    suspend fun saveToGallery(
+        bitmap: Bitmap,
+        displayName: String,
+        ensureUnlocked: suspend () -> Unit,
+    ): PosterSaveResult = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$displayName.png")
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -41,18 +46,26 @@ class PosterStorage @Inject constructor(
         }
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        ensureUnlocked()
         val uri = resolver.insert(collection, values) ?: return@withContext PosterSaveResult.Failed
+        var published = false
         try {
+            ensureUnlocked()
             resolver.openOutputStream(uri)?.use { out ->
+                ensureUnlocked()
                 if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) return@withContext PosterSaveResult.Failed
             } ?: return@withContext PosterSaveResult.Failed
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            PosterSaveResult.Saved(uri)
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
+            ensureUnlocked()
+            published = resolver.update(uri, values, null, null) > 0
+            if (published) PosterSaveResult.Saved(uri) else PosterSaveResult.Failed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             PosterSaveResult.Failed
+        } finally {
+            if (!published) runCatching { resolver.delete(uri, null, null) }
         }
     }
 

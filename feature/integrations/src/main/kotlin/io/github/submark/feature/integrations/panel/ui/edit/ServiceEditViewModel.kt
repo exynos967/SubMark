@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import javax.inject.Inject
 
 data class ServiceEditUiState(
@@ -51,7 +53,13 @@ data class ServiceEditUiState(
     internal fun edited(next: ServiceEditUiState): ServiceEditUiState {
         val same = type == next.type && useApiKey == next.useApiKey && username.trim() == next.username.trim() &&
             HostRules.target(url, type != ServiceType.CLASH) == HostRules.target(next.url, next.type != ServiceType.CLASH)
-        return if (same) next else next.copy(password = "", apiKey = "", hasStoredPassword = false, hasStoredApiKey = false)
+        if (same) return next
+        val cleared = next.copy(password = "", apiKey = "", hasStoredPassword = false, hasStoredApiKey = false)
+        return when {
+            type != next.type -> cleared.copy(url = "", username = "", useApiKey = false)
+            type == ServiceType.CLASH -> cleared.copy(url = editedFeedUrl(url, next.url))
+            else -> cleared
+        }
     }
 
     internal val credentialsReady: Boolean get() = when {
@@ -74,6 +82,30 @@ data class ServiceEditUiState(
         refreshIntervalMinutes = intervalMinutes.toIntOrNull() ?: PanelRepository.DEFAULT_REFRESH_INTERVAL_MINUTES,
         colorHex = colorHex,
     )
+}
+
+/** Editing the authority of a feed must not forward its private suffix to a different origin. */
+private fun editedFeedUrl(previous: String, input: String): String {
+    val old = previous.toHttpUrlOrNull() ?: return input
+    val origin = HostRules.redacted(input, hidePath = true)
+    if (origin == HostRules.redacted(previous, hidePath = true)) return input
+
+    val privateParts = old.privateFeedParts()
+    if (privateParts.isEmpty()) return input
+    val next = input.toHttpUrlOrNull() ?: return ""
+    return if (next.privateFeedParts().any { it in privateParts }) origin else input
+}
+
+// A feed token can be a path segment or a query value; compare decoded parts, not raw strings.
+private fun HttpUrl.privateFeedParts(): Set<String> = buildSet {
+    add(username)
+    add(password)
+    add(fragment.orEmpty())
+    addAll(pathSegments)
+    for (index in 0 until querySize) {
+        add(queryParameterValue(index)?.takeIf { it.isNotEmpty() } ?: queryParameterName(index))
+    }
+    remove("")
 }
 
 enum class ServiceFieldError { NAME_REQUIRED, URL_REQUIRED, URL_INVALID, AUTH_REQUIRED, INTERVAL_INVALID }

@@ -234,6 +234,8 @@ class ExportService @Inject internal constructor(
         val base = old.type == ServiceType.EMBY
         if (target(old.url, base) == target(incoming, base)) return true
         if (old.type != ServiceType.CLASH) return false
+        // Only accept the exact exported placeholder, not an arbitrary feed on the same host.
+        if (incoming.isNotEmpty() && incoming == HostRules.redacted(old.url, hidePath = true)) return true
         // Re-importing a legacy backup after migration must still match the exact private feed.
         val local = secrets.get(SecretKeys.serviceUrl(old.id)) ?: return false
         return HostRules.redacted(local, hidePath = true) == old.url && target(local, false) == target(incoming, false)

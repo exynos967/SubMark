@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +54,7 @@ import io.github.submark.feature.share.data.PosterSaveResult
 import io.github.submark.feature.share.data.PosterStorage
 import io.github.submark.feature.share.data.QrBitmap
 import io.github.submark.feature.share.ui.poster.SharePoster
-import kotlinx.coroutines.launch
+import io.github.submark.feature.share.ui.rememberPosterTask
 import java.time.LocalDate
 
 @Composable
@@ -91,7 +90,7 @@ fun ShareSubscriptionScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showPrivacyDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val posterTask = rememberPosterTask()
     val graphicsLayer = rememberGraphicsLayer()
     val context = LocalContext.current
     val savedMessage = stringResource(R.string.share_saved_toast)
@@ -206,12 +205,13 @@ fun ShareSubscriptionScreen(
                             Button(
                                 onClick = {
                                     if (busy) return@Button
-                                    scope.launch {
+                                    posterTask.launch {
                                         busy = true
                                         val result = try {
                                             val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            posterTask.ensureUnlocked()
                                             if (bitmap != null) {
-                                                posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}")
+                                                posterStorage.saveToGallery(bitmap, "submark_share_${sub.id}", posterTask::ensureUnlocked)
                                             } else {
                                                 PosterSaveResult.Failed
                                             }
@@ -232,10 +232,11 @@ fun ShareSubscriptionScreen(
                             OutlinedButton(
                                 onClick = {
                                     if (busy) return@OutlinedButton
-                                    scope.launch {
+                                    posterTask.launch {
                                         busy = true
                                         val uri = try {
                                             val bitmap = graphicsLayer.captureBitmapOrNull()
+                                            posterTask.ensureUnlocked()
                                             if (bitmap != null) {
                                                 posterStorage.shareableUri(bitmap, "submark_share_${sub.id}")
                                             } else {
@@ -250,6 +251,7 @@ fun ShareSubscriptionScreen(
                                                 putExtra(Intent.EXTRA_STREAM, uri)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
+                                            posterTask.ensureUnlocked()
                                             runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                                         } else {
                                             snackbarHostState.showSnackbar(saveFailedMessage)

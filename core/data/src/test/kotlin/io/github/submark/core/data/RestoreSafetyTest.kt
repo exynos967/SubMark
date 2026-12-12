@@ -135,6 +135,36 @@ class RestoreSafetyTest {
         assertThat(h.secrets.get(SecretKeys.serviceApiKey(feed.id))).isNull()
     }
 
+    @Test fun legacyClashExportRoundTripPreservesLocalUrlAndId() = runTest {
+        val dao = h.db.serviceConnectionDao()
+        val feed = service.copy(type = ServiceType.CLASH, url = "https://user:pass@example.org/private/?token=secret")
+        val key = SecretKeys.serviceUrl(feed.id)
+        for (mode in listOf(RestoreMode.EXACT, RestoreMode.REPLACE_MATCHING)) {
+            h.secrets.remove(key)
+            dao.upsert(feed)
+            val backup = h.export.export()
+            assertThat(backup.serviceConnections.single().url).isEqualTo("https://example.org/")
+            assertThat(h.secrets.get(key)).isNull()
+            h.export.import(backup, mode).orFail()
+            val restored = dao.getAll().single()
+            assertThat(restored.id).isEqualTo(feed.id)
+            assertThat(restored.url).isEqualTo("https://example.org/")
+            assertThat(restored.autoRefresh).isTrue()
+            assertThat(h.secrets.get(key)).isEqualTo(feed.url)
+        }
+    }
+
+    @Test fun differentFeedOnSameOriginCannotClaimLegacyClashSecret() = runTest {
+        val feed = service.copy(type = ServiceType.CLASH, url = "https://example.org/private?token=old")
+        h.db.serviceConnectionDao().upsert(feed)
+        val changed = feed.copy(url = "https://example.org/?token=new")
+        h.export.import(bundle.copy(serviceConnections = listOf(changed)), RestoreMode.EXACT).orFail()
+        val restored = h.db.serviceConnectionDao().getAll().single()
+        assertThat(restored.id).isNotEqualTo(feed.id)
+        assertThat(h.secrets.get(SecretKeys.serviceUrl(restored.id))).isNull()
+        assertThat(restored.enabled || restored.autoRefresh).isFalse()
+    }
+
     @Test fun matchingClashRestoreMovesOnlyLocalUrlToSecretsBeforeScrubbing() = runTest {
         val feed = service.copy(type = ServiceType.CLASH, url = "https://example.org/private/?token=private")
         h.db.serviceConnectionDao().upsert(feed)

@@ -40,6 +40,33 @@ class CredentialScopeTest {
         assertTrue(state.edited(state.copy(useApiKey = true)).copy(apiKey = "new").credentialsReady)
     }
 
+    @Test fun switchingServiceTypeDiscardsFeedAndAllCredentialsInBothDirections() {
+        for (type in ServiceType.entries) {
+            val state = ServiceEditUiState(type = type, url = "$url/private?key=old", username = "me",
+                apiKey = "typed", password = "typed", useApiKey = true, hasStoredPassword = true, hasStoredApiKey = true)
+            val changed = state.edited(state.copy(type = ServiceType.entries.first { it != type }))
+            assertEquals("", changed.url)
+            assertEquals("", changed.username)
+            assertEquals("", changed.apiKey)
+            assertEquals("", changed.password)
+            assertFalse(changed.useApiKey || changed.hasStoredPassword || changed.hasStoredApiKey)
+        }
+    }
+
+    @Test fun changingFeedOriginDoesNotForwardPrivatePathOrQuery() {
+        val state = ServiceEditUiState(url = "https://example.org/feed/private?key=old")
+        fun edit(url: String) = state.edited(state.copy(url = url)).form().url
+        assertEquals("https://other.org/", edit("https://other.org/feed/private?key=old"))
+        assertEquals("https://other.org/", edit("https://other.org/new?key=%6Fld&extra=true"))
+        assertEquals("https://example.org:8443/", edit("https://example.org:8443/feed/private?key=new"))
+        assertEquals("http://example.org/", edit("http://example.org/feed/private"))
+        assertEquals("", edit("https:///"))
+        val equivalent = "https://EXAMPLE.org:443/feed/private?key=old"
+        assertEquals(equivalent, edit(equivalent))
+        val replacement = "https://other.org/new?key=fresh"
+        assertEquals(replacement, edit(replacement))
+    }
+
     @Test fun changingBudgetTargetDropsTypedAndStoredKeys() {
         val state = BudgetEditUiState(id = "budget", serviceType = ApiServiceType.NEWAPI, baseUrl = url,
             userId = "42", apiKey = "typed", hasStoredKey = true)
