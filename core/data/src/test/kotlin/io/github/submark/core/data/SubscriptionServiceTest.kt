@@ -6,6 +6,7 @@ import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.service.ExtendBy
 import io.github.submark.core.data.service.NewPayment
+import io.github.submark.core.data.service.PaymentEdit
 import io.github.submark.core.data.service.SubscriptionDraft
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.model.BundlePaymentSyncMode
@@ -17,6 +18,7 @@ import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentSource
+import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -411,6 +413,28 @@ class SubscriptionServiceTest {
         }
         assertThat(h.db.paymentDao().getAll()).isEmpty()
         assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal("50"))
+    }
+
+    @Test fun editedTrialPaymentAdvancesStaleDueDateWithoutChargingTwice() = runTest {
+        val end = LocalDate.of(2026, 1, 31)
+        h.time.today = end
+        val wallet = h.wallets.create("Trial", WalletKind.BALANCE_TRACKED, "USD", BigDecimal("50")).orFail()
+        val id = h.create(SubscriptionDraft(h.subscription(start = end.minusDays(7), renewal = RenewalType.TRIAL, walletId = wallet.id)
+            .copy(trialStartDate = end.minusDays(7), trialDays = 7)))
+        val failed = h.payments.add(NewPayment(id, BigDecimal.TEN, "USD", end, PaymentStatus.FAILED, walletId = wallet.id)).orFail().record
+        val paid = h.payments.edit(PaymentEdit(failed.id, failed.amount, "USD", end, PaymentStatus.SUCCESS, inAppPurchase = false)).orFail()
+        assertThat(h.get(id).nextPaymentDate).isEqualTo(end)
+        assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal("40"))
+
+        val result = h.subscriptions.resolveTrial(id, RenewalType.AUTO).orFail()
+        assertThat(result.paymentRecordId).isEqualTo(paid.id)
+        assertThat(result.nextPaymentDate).isEqualTo(LocalDate.of(2026, 2, 28))
+        assertThat(h.subscriptions.processDue().autoMarkedCount).isEqualTo(0)
+        val sub = h.get(id)
+        assertThat(sub.lastPaymentDate).isEqualTo(end)
+        assertThat(sub.nextPaymentDate).isEqualTo(result.nextPaymentDate)
+        assertThat(h.db.paymentDao().getForSubscription(id)).containsExactly(paid)
+        assertThat(h.wallets.get(wallet.id)!!.balance).isEqualTo(BigDecimal("40"))
     }
 
     @Test fun laterRegularPaymentResolvesTrialWithoutRewindingOrChargingAgain() = runTest {

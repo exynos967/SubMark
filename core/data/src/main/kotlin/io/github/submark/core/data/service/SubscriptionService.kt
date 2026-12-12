@@ -253,15 +253,25 @@ class SubscriptionService @Inject internal constructor(
         val result = tx.run {
             val sub = subscriptionDao.get(id) ?: abort(DataError.NotFound)
             val trialEnd = BillingCalculator.resolvableTrialEnd(sub, time.today()) ?: abort(InvalidReason.NOT_IN_TRIAL)
-            val existing = paymentDao.getForSubscription(id).firstOrNull {
-                it.kind == PaymentKind.REGULAR && it.status == PaymentStatus.SUCCESS &&
-                    (it.paymentDate >= trialEnd || (it.originalDueDate ?: LocalDate.MIN) >= trialEnd)
+            val anchor = sub.cycleAnchorDate ?: trialEnd
+            val resolved = sub.copy(renewalType = renewal, cycleAnchorDate = anchor)
+            val paid = paymentDao.getForSubscription(id).filter {
+                it.kind == PaymentKind.REGULAR && it.status == PaymentStatus.SUCCESS
             }
-            if (existing != null) {
-                subscriptionDao.upsert(sub.copy(renewalType = renewal, updatedAt = time.now()))
-                return@run MarkPaidOutcome(MarkTiming.ON_TIME, existing.id, sub.nextPaymentDate, emptyList())
+            fun coveredThrough(record: PaymentRecord) = maxOf(record.paymentDate, record.originalDueDate ?: record.paymentDate)
+            val latest = paid.maxByOrNull(::coveredThrough)
+            if (latest != null && coveredThrough(latest) >= trialEnd) {
+                val latestCoveredDate = coveredThrough(latest)
+                val last = maxOf(sub.lastPaymentDate ?: LocalDate.MIN, paid.maxOf { it.paymentDate })
+                // Editing a failed payment to success charges the wallet without advancing the schedule.
+                val next = sub.nextPaymentDate?.let { due ->
+                    if (due > latestCoveredDate) return@let due
+                    val cycle = BillingCalculator.cycleLength(resolved) ?: abort(InvalidReason.NOT_MARKABLE)
+                    capByEnd(BillingCalculator.firstOccurrenceAfter(anchor, cycle, latestCoveredDate, inclusive = false), sub.endDate)
+                }
+                subscriptionDao.upsert(resolved.copy(lastPaymentDate = last, nextPaymentDate = next, updatedAt = time.now()))
+                return@run MarkPaidOutcome(MarkTiming.ON_TIME, latest.id, next, emptyList())
             }
-            val resolved = sub.copy(renewalType = renewal, cycleAnchorDate = sub.cycleAnchorDate ?: trialEnd)
             if (BillingCalculator.cycleLength(resolved) == null) abort(InvalidReason.NOT_MARKABLE)
             val marked = markInTx(resolved, trialEnd, trialEnd, MarkTiming.ON_TIME, PaymentSource.TRIAL_EXPIRED, chargeWallet = true, bundleParentPaymentId = null)
             MarkPaidOutcome(MarkTiming.ON_TIME, marked.paymentId, marked.subscription.nextPaymentDate, emptyList())
