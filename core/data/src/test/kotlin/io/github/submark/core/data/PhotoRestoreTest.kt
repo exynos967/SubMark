@@ -9,6 +9,9 @@ import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SubscriptionPhoto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -96,6 +99,49 @@ class PhotoRestoreTest {
         h.extras.deleteUnreferencedPhotos(listOf(added.fileName, original.name)) { File(dir, it).delete() }
         assertThat(image.exists()).isFalse()
         assertThat(original.readText()).isEqualTo("local")
+    }
+
+    @Test fun replaceMatchingPreservesPhotoOfUnrelatedRowButCanReplaceItsOwnFile() = runTest {
+        val doc = incoming(original.name)
+        h.export.import(doc, RestoreMode.REPLACE_MATCHING, mapOf(original.name to "new".encodeToByteArray())).orFail()
+        val dao = h.db.subscriptionExtrasDao()
+        val imported = dao.getAllPhotos().single { it.id != local.id }
+        val separate = File(dir, imported.fileName)
+        assertThat(separate.name).isNotEqualTo(original.name)
+        assertThat(separate.extension).isEqualTo("jpg")
+        assertThat(separate.readText()).isEqualTo("new")
+        assertThat(original.readText()).isEqualTo("local")
+
+        val update = doc.copy(subscriptionPhotos = listOf(imported))
+        h.export.import(update, RestoreMode.REPLACE_MATCHING, mapOf(separate.name to "updated".encodeToByteArray())).orFail()
+        assertThat(dao.getAllPhotos()).containsExactly(local, imported)
+        assertThat(separate.readText()).isEqualTo("updated")
+        assertThat(original.readText()).isEqualTo("local")
+    }
+
+    @Test fun nextImportWaitsForFailedPublicationToRollBackAndCleanItsStage() = runTest {
+        val published = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = async {
+            h.export.import(incoming(original.name), RestoreMode.EXACT, mapOf(original.name to "first".encodeToByteArray())) {
+                published.complete(Unit)
+                release.await()
+                throw IOException("rollback")
+            }
+        }
+        published.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            h.export.import(incoming(original.name), RestoreMode.EXACT, mapOf(original.name to "second".encodeToByteArray())) {
+                assertThat(staged.list()!!.size).isEqualTo(1)
+                assertThat(original.readText()).isEqualTo("second")
+            }
+        }
+        assertThat(original.readText()).isEqualTo("first")
+        release.complete(Unit)
+        assertThat(first.await().errorOrNull()).isEqualTo(DataError.Storage("rollback"))
+        second.await().orFail()
+        assertThat(original.readText()).isEqualTo("second")
+        assertThat(staged.list()!!.toList()).isEmpty()
     }
 
     @Test fun legacySharedFileSurvivesUntilLastReferenceIsRemoved() = runTest {

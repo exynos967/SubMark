@@ -28,11 +28,13 @@ import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.database.dao.SubscriptionExtrasDao
 import io.github.submark.core.database.dao.TagDao
 import io.github.submark.core.database.dao.WalletDao
+import io.github.submark.core.model.ApiServiceType
 import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.ExportBundle
 import io.github.submark.core.model.ImportResult
 import io.github.submark.core.model.RestoreMode
 import io.github.submark.core.model.SecretKeys
+import io.github.submark.core.model.ServiceType
 import io.github.submark.core.model.Wallet
 import io.github.submark.core.model.WalletTransaction
 import io.github.submark.core.model.WalletTxnStatus
@@ -40,9 +42,12 @@ import io.github.submark.core.model.newId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.math.BigDecimal
 import java.net.URI
 import java.net.URISyntaxException
 import java.time.format.DateTimeParseException
@@ -79,6 +84,9 @@ class ExportService @Inject internal constructor(
     private val secrets: SecretStore,
     @ApplicationContext private val context: Context,
 ) {
+    // Room releases its transaction before file rollback and staging cleanup finish.
+    private val importMutex = Mutex()
+
     /** Snapshot of every exported table, read in one transaction for consistency. */
     suspend fun export(): ExportBundle = (tx.run { readBundle() } as DataResult.Success).value
 
@@ -112,14 +120,14 @@ class ExportService @Inject internal constructor(
         mode: RestoreMode,
         photoBytes: Map<String, ByteArray> = emptyMap(),
         beforeCommit: (suspend () -> Unit)? = null,
-    ): DataResult<ImportResult> {
+    ): DataResult<ImportResult> = importMutex.withLock {
         if (bundle.subscriptionPhotos.any { !isSafeFileName(it.fileName) }) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
+            return@withLock DataResult.Failure(DataError.Invalid(InvalidReason.MALFORMED_EXPORT, "unsafe photo name"))
         }
         if (bundle.exportVersion > ExportBundle.CURRENT_VERSION) {
-            return DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
+            return@withLock DataResult.Failure(DataError.Invalid(InvalidReason.UNSUPPORTED_EXPORT_VERSION, bundle.exportVersion.toString()))
         }
-        return try {
+        try {
             withContext(Dispatchers.IO) {
                 val obsoleteKeys = mutableSetOf<String>()
                 val photos = PhotoRestore(context.filesDir, photoBytes)
@@ -127,7 +135,7 @@ class ExportService @Inject internal constructor(
                 try {
                     val result = tx.run {
                         val safe = protectIntegrations(bundle, mode, obsoleteKeys)
-                        val existing = if (mode == RestoreMode.MERGE && bundle.subscriptionPhotos.isNotEmpty()) {
+                        val existing = if (mode != RestoreMode.EXACT && bundle.subscriptionPhotos.isNotEmpty()) {
                             extrasDao.getAllPhotos()
                         } else emptyList()
                         val rows = photos.prepare(bundle.subscriptionPhotos, existing, mode)
@@ -176,8 +184,13 @@ class ExportService @Inject internal constructor(
             val sameType = byType[incoming.serviceType]
             if (mode == RestoreMode.MERGE && (sameType != null || incoming.id in budgets)) return@mapNotNull null
             val old = if (replace && sameType != null) sameType else budgets[incoming.id]
+            val base = when (incoming.serviceType) {
+                ApiServiceType.NEWAPI, ApiServiceType.VAPI, ApiServiceType.PACKY -> true
+                ApiServiceType.DEEPSEEK, ApiServiceType.ZAI -> false
+            }
             if (old != null && old.serviceType == incoming.serviceType &&
-                target(old.baseUrl) == target(incoming.baseUrl) && old.userId.orEmpty().trim() == incoming.userId.orEmpty().trim()
+                target(old.baseUrl, base) == target(incoming.baseUrl, base) &&
+                old.userId.orEmpty().trim() == incoming.userId.orEmpty().trim()
             ) {
                 removedBudgets.remove(old.id)
                 incoming.copy(id = old.id)
@@ -192,8 +205,10 @@ class ExportService @Inject internal constructor(
         val connections = bundle.serviceConnections.distinctBy { it.id }.mapNotNull { incoming ->
             val old = services[incoming.id]
             if (mode == RestoreMode.MERGE && old != null) return@mapNotNull null
+            val base = incoming.type == ServiceType.EMBY
             if (old != null && old.type == incoming.type &&
-                target(old.url) == target(incoming.url) && old.username.orEmpty().trim() == incoming.username.orEmpty().trim()
+                target(old.url, base) == target(incoming.url, base) &&
+                old.username.orEmpty().trim() == incoming.username.orEmpty().trim()
             ) {
                 removedServices.remove(old.id)
                 incoming
@@ -213,7 +228,7 @@ class ExportService @Inject internal constructor(
         return bundle.copy(apiBudgetConfigs = configs, serviceConnections = connections)
     }
 
-    private fun target(url: String?): String {
+    private fun target(url: String?, isBaseUrl: Boolean): String {
         val raw = url.orEmpty().trim()
         val uri = try { URI(raw) } catch (_: URISyntaxException) { return raw }
         val host = uri.host?.lowercase() ?: return raw
@@ -225,7 +240,7 @@ class ExportService @Inject internal constructor(
             append(host)
             if (uri.port != -1 && uri.port != defaultPort) append(':').append(uri.port)
             val path = uri.rawPath.orEmpty()
-            append(if (uri.rawQuery == null && uri.rawFragment == null) path.trimEnd('/') else path)
+            append(if (isBaseUrl && uri.rawQuery == null && uri.rawFragment == null) path.trimEnd('/') else path)
             uri.rawQuery?.let { append('?').append(it) }
             uri.rawFragment?.let { append('#').append(it) }
         }
@@ -291,21 +306,34 @@ class ExportService @Inject internal constructor(
     private suspend fun mergeTransactions(items: List<WalletTransaction>, wallets: Map<String, Wallet>): List<Long> {
         val ids = walletDao.insertIgnoreTransactions(items)
         val inserted = items.filterIndexed { index, _ -> ids[index] != -1L }
-        val newIds = inserted.mapTo(mutableSetOf()) { it.id }
-        val changes = mutableMapOf<String, java.math.BigDecimal>()
+        val newById = inserted.associateBy { it.id }
+        val reversed = inserted.mapNotNullTo(mutableSetOf()) { txn ->
+            txn.reversesTransactionId?.takeIf { newById[it]?.walletId == txn.walletId }
+        }
+        // A later snapshot may supply an original whose compensation is already local.
+        if (inserted.any { it.status == WalletTxnStatus.REVERSED && it.id !in reversed && it.walletId in wallets }) {
+            for (local in walletDao.getAllTransactions()) {
+                val originalId = local.reversesTransactionId ?: continue
+                if (newById[originalId]?.walletId == local.walletId) reversed += originalId
+            }
+        }
+        val changes = mutableMapOf<String, BigDecimal>()
         for (txn in inserted) {
-            if (txn.status != WalletTxnStatus.COMMITTED || txn.walletId !in wallets) continue
+            if (txn.walletId !in wallets) continue
             val originalId = txn.reversesTransactionId
-            if (originalId != null) {
-                // A reversed original and its compensation arriving together have no net effect.
-                if (originalId in newIds) continue
+            if (originalId != null && originalId in newById) {
+                if (newById.getValue(originalId).walletId != txn.walletId) continue
+            } else if (originalId != null) {
                 val original = walletDao.getTransaction(originalId) ?: continue
                 if (original.walletId != txn.walletId || original.status != WalletTxnStatus.COMMITTED) continue
                 walletDao.upsertTransaction(original.copy(status = WalletTxnStatus.REVERSED))
             }
-            changes[txn.walletId] = (changes[txn.walletId] ?: java.math.BigDecimal.ZERO) + txn.signedDelta
+            // Sum every link, including reversed intermediates, but not unpaired reversed rows.
+            if (txn.status == WalletTxnStatus.REVERSED && txn.id !in reversed) continue
+            changes[txn.walletId] = (changes[txn.walletId] ?: BigDecimal.ZERO) + txn.signedDelta
         }
         for ((id, delta) in changes) {
+            if (delta.signum() == 0) continue
             val wallet = wallets.getValue(id)
             walletDao.upsert(wallet.copy(balance = wallet.balance + delta, updatedAt = time.now()))
         }

@@ -91,6 +91,24 @@ class RestoreSafetyTest {
         assertThat(h.db.serviceConnectionDao().getAll().single().autoRefresh).isFalse()
     }
 
+    @Test fun clashFeedTrailingSlashChangesIdentityButHostCaseAndDefaultPortDoNot() = runTest {
+        val dao = h.db.serviceConnectionDao()
+        val feed = service.copy(type = ServiceType.CLASH, url = "https://example.org/feed")
+        dao.upsert(feed)
+        val equivalent = feed.copy(url = "HTTPS://EXAMPLE.ORG:443/feed")
+        h.export.import(bundle.copy(serviceConnections = listOf(equivalent)), RestoreMode.REPLACE_MATCHING).orFail()
+        assertThat(dao.get(feed.id)?.autoRefresh).isTrue()
+        assertThat(h.secrets.get(SecretKeys.serviceApiKey(feed.id))).isEqualTo("local")
+
+        val changed = feed.copy(url = "${feed.url}/")
+        h.export.import(bundle.copy(serviceConnections = listOf(changed)), RestoreMode.REPLACE_MATCHING).orFail()
+        val restored = dao.getAll().single()
+        assertThat(restored.id).isNotEqualTo(feed.id)
+        assertThat(restored.enabled).isFalse()
+        assertThat(restored.autoRefresh).isFalse()
+        assertThat(h.secrets.get(SecretKeys.serviceApiKey(feed.id))).isNull()
+    }
+
     @Test fun cleanupFailureAndRetryCannotReattachOldSecrets() = runTest {
         val changed = bundle.copy(
             apiBudgetConfigs = listOf(budget.copy(userId = "new")),
@@ -237,6 +255,64 @@ class RestoreSafetyTest {
                 assertThat(dao.getTransaction(original.id)!!.status).isEqualTo(WalletTxnStatus.REVERSED)
                 assertThat(dao.countTransactions(wallet.id)).isEqualTo(2)
             }
+        }
+    }
+
+    @Test fun mergeSumsReversalChainsInAnyOrderAndOnlyOnce() = runTest {
+        val dao = h.db.walletDao()
+        suspend fun checkChain(length: Int, localExpense: Boolean, expected: Int) {
+            val wallet = Wallet(
+                name = "A", currencyCode = "USD", createdAt = now, updatedAt = now,
+                balance = (if (localExpense) 80 else 100).toBigDecimal(),
+            )
+            dao.upsert(wallet)
+            val expense = WalletTransaction(
+                walletId = wallet.id, type = WalletTxnType.EXPENSE, amount = 20.toBigDecimal(),
+                signedDelta = (-20).toBigDecimal(), balanceAfter = 80.toBigDecimal(), occurredAt = now, createdAt = now,
+            )
+            val refund = expense.copy(
+                id = "refund-${wallet.id}", type = WalletTxnType.REFUND, reversesTransactionId = expense.id,
+                signedDelta = 20.toBigDecimal(), balanceAfter = 100.toBigDecimal(),
+            )
+            val reversal = expense.copy(id = "undo-${wallet.id}", type = WalletTxnType.ADJUSTMENT, reversesTransactionId = refund.id)
+            if (localExpense) dao.upsertTransaction(expense)
+            val chain = listOf(expense, refund, reversal).take(length).mapIndexed { index, txn ->
+                if (index == length - 1) txn else txn.copy(status = WalletTxnStatus.REVERSED)
+            }
+            val incoming = if (localExpense) chain.drop(1) else chain
+            repeat(2) { pass ->
+                val rows = if (pass == 0) incoming.reversed() else incoming
+                val result = h.export.import(bundle.copy(walletTransactions = rows), RestoreMode.MERGE).orFail()
+                assertThat(result.counts["walletTransactions"]).isEqualTo(if (pass == 0) incoming.size else 0)
+                assertThat(dao.get(wallet.id)!!.balance).isEqualTo(expected.toBigDecimal())
+                assertThat(dao.getTransaction(expense.id)!!.status).isEqualTo(chain.first().status)
+                assertThat(dao.countTransactions(wallet.id)).isEqualTo(length)
+            }
+        }
+        checkChain(1, localExpense = false, expected = 80)
+        checkChain(2, localExpense = false, expected = 100)
+        checkChain(3, localExpense = false, expected = 80)
+        checkChain(2, localExpense = true, expected = 100)
+        checkChain(3, localExpense = true, expected = 80)
+    }
+
+    @Test fun reversedOriginalCountsWhenItsCompensationWasAlreadyLocal() = runTest {
+        val wallet = Wallet(name = "A", currencyCode = "USD", balance = 120.toBigDecimal(), createdAt = now, updatedAt = now)
+        val dao = h.db.walletDao()
+        dao.upsert(wallet)
+        val expense = WalletTransaction(
+            walletId = wallet.id, type = WalletTxnType.EXPENSE, status = WalletTxnStatus.REVERSED,
+            amount = 20.toBigDecimal(), signedDelta = (-20).toBigDecimal(), balanceAfter = 80.toBigDecimal(),
+            occurredAt = now, createdAt = now,
+        )
+        val refund = expense.copy(
+            id = "refund", type = WalletTxnType.REFUND, status = WalletTxnStatus.COMMITTED,
+            reversesTransactionId = expense.id, signedDelta = 20.toBigDecimal(), balanceAfter = 100.toBigDecimal(),
+        )
+        dao.upsertTransaction(refund)
+        repeat(2) {
+            h.export.import(bundle.copy(walletTransactions = listOf(expense)), RestoreMode.MERGE).orFail()
+            assertThat(dao.get(wallet.id)!!.balance).isEqualTo(100.toBigDecimal())
         }
     }
 

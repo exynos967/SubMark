@@ -32,18 +32,19 @@ internal class PhotoRestore(private val filesDir: File, private val bytes: Map<S
         mode: RestoreMode,
     ): List<SubscriptionPhoto> {
         val knownIds = existing.mapTo(mutableSetOf()) { it.id }
-        val reserved = existing.mapTo(mutableSetOf()) { it.fileName }
+        val replaced = if (mode == RestoreMode.REPLACE_MATCHING) incoming.mapTo(mutableSetOf()) { it.id } else emptySet()
+        val reserved = existing.asSequence().filterNot { it.id in replaced }.mapTo(mutableSetOf()) { it.fileName }
         return incoming.distinctBy { it.id }.mapNotNull { photo ->
             if (mode == RestoreMode.MERGE && photo.id in knownIds) return@mapNotNull null
             val name = photo.fileName
             var file = target(name)
-            if (mode == RestoreMode.MERGE && (name in reserved || file.exists())) {
+            if (name in reserved || (mode == RestoreMode.MERGE && file.exists())) {
                 val ext = file.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,16}")) }
                 do {
                     file = target(newId() + (ext?.let { ".$it" } ?: ""))
                 } while (file.name in reserved || file.exists())
             }
-            reserved += file.name
+            if (mode != RestoreMode.EXACT) reserved += file.name
             bytes[name]?.let { data ->
                 if (file !in pending) {
                     pending[file] = File(staging(), "new-${pending.size}").apply { writeBytes(data) }
