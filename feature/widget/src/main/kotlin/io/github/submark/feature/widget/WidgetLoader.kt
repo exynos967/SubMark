@@ -57,6 +57,7 @@ class WidgetLoader(private val context: Context) {
             subs = subs,
             today = today,
             annualBudget = money.annualBudget,
+            budgetCurrencyCode = money.budgetCurrencyCode,
             convert = { amount, code -> converter.convert(amount, code, money.defaultCurrencyCode) },
             defaultCurrencyCode = money.defaultCurrencyCode,
             userShares = shares,

@@ -297,7 +297,7 @@ private fun DateAdjustmentSection(
             enabled = success,
         )
         if (f.adjustDates && success) {
-            SegmentedTabs(
+            if (!sub.isSingleCycle) SegmentedTabs(
                 items = listOf(DateAdjustmentMode.END_DATE, DateAdjustmentMode.NEXT_BILLING),
                 selected = f.adjustmentMode,
                 onSelect = onAdjustmentMode,

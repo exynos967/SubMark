@@ -2,6 +2,7 @@ package io.github.submark.core.domain
 
 import com.google.common.truth.Truth.assertThat
 import io.github.submark.core.model.BillingCycle
+import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
@@ -294,5 +295,26 @@ class PaymentProjectionTest {
         )
         val list = PaymentProjection.comingUp(report, today)
         assertThat(list.map { it.subscription.id }).containsExactly("late")
+    }
+
+    @Test fun onlyRegularPaymentSettlesSameDayDue() {
+        val s = sub(anchor = today, next = today)
+        val extras = listOf(PaymentKind.IN_APP_PURCHASE, PaymentKind.EXTENSION).map { payment(s.id, today).copy(kind = it) }
+        fun day(records: List<PaymentRecord>) = PaymentProjection.project(listOf(s), records, today, today, today, "USD", identity).byDate
+            .getValue(today)
+        assertThat(day(extras)).hasSize(3)
+        assertThat(day(extras).count { it.scheduled && !it.paid }).isEqualTo(1)
+        assertThat(day(extras + payment(s.id, today)).all { it.paid }).isTrue()
+    }
+
+    @Test fun independentChildPaymentsCountRegardlessOfVisibility() {
+        val child = sub(id = "child", parentId = "main", next = null)
+        val own = payment(child.id, today)
+        val sync = own.copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        for (show in listOf(false, true)) {
+            val report = PaymentProjection.project(listOf(child), listOf(own, sync), today, today, today, "USD", identity, includeChildren = show)
+            assertThat(report.paid).isEqualTo(own.amount)
+            assertThat(report.byDate.getValue(today).single().payment).isEqualTo(own)
+        }
     }
 }

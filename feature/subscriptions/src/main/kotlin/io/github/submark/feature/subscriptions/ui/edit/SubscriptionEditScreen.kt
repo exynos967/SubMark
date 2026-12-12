@@ -170,8 +170,12 @@ class EditActions(
 @Composable
 fun SubscriptionEditScreen(state: SubscriptionEditUiState, snackbarHost: SnackbarHostState, actions: EditActions) {
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-    val requestBack = { if (state.dirty) confirmDiscard = true else actions.back() }
-    BackHandler(enabled = state.dirty) { confirmDiscard = true }
+    val requestBack: () -> Unit = {
+        if (!state.saving) {
+            if (state.dirty) confirmDiscard = true else actions.back()
+        }
+    }
+    BackHandler(enabled = state.dirty || state.saving) { requestBack() }
 
     Scaffold(
         topBar = {
@@ -311,7 +315,7 @@ private fun BasicInfoCard(state: SubscriptionEditUiState, form: SubscriptionForm
             Text(stringResource(R.string.subscriptions_edit_kind), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 availableKinds(state).forEach { kind ->
-                    FilterChip(selected = form.kind == kind, onClick = { actions.setKind(kind) }, label = { Text(kindLabel(kind)) })
+                    FilterChip(selected = form.kind == kind, enabled = state.canChangeKind, onClick = { actions.setKind(kind) }, label = { Text(kindLabel(kind)) })
                 }
             }
             HintText(kindDescription(form.kind))
@@ -812,7 +816,8 @@ private fun TagsField(state: SubscriptionEditUiState, form: SubscriptionForm, ac
 private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionForm, errors: List<FormProblem>, actions: EditActions) {
     val settings = state.options.addForm
     val showExtras = settings.showAdditionalOptionsCard
-    if (!settings.showWebsiteField && !settings.showNotesField && !settings.showTagManagement && !showExtras) return
+    val fields = state.fields.filter { showExtras || it.definition.isRequired }
+    if (fields.isEmpty() && !settings.showWebsiteField && !settings.showNotesField && !settings.showTagManagement && !showExtras) return
     SectionCard(title = stringResource(R.string.subscriptions_edit_section_additional)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (settings.showWebsiteField) {
@@ -853,22 +858,22 @@ private fun AdditionalCard(state: SubscriptionEditUiState, form: SubscriptionFor
                     onCheckedChange = { on -> actions.update { it.copy(isActive = on) } },
                     enabled = !wishlist,
                 )
-                if (state.fields.isNotEmpty()) {
-                    Text(stringResource(R.string.subscriptions_edit_custom_fields), style = MaterialTheme.typography.titleSmall)
-                    state.fields.forEach { field ->
-                        val id = field.definition.id
-                        CustomFieldInput(
-                            field = field,
-                            value = form.customFieldValues[id].orEmpty(),
-                            onValueChange = { v -> actions.update { f -> f.copy(customFieldValues = f.customFieldValues + (id to v)) } },
-                            today = state.today,
-                            zone = state.zone,
-                            showErrors = state.showErrors,
-                        )
-                    }
-                }
-                PhotosSection(state.photos, actions)
             }
+            if (fields.isNotEmpty()) {
+                Text(stringResource(R.string.subscriptions_edit_custom_fields), style = MaterialTheme.typography.titleSmall)
+                fields.forEach { field ->
+                    val id = field.definition.id
+                    CustomFieldInput(
+                        field = field,
+                        value = form.customFieldValues[id].orEmpty(),
+                        onValueChange = { v -> actions.update { f -> f.copy(customFieldValues = f.customFieldValues + (id to v)) } },
+                        today = state.today,
+                        zone = state.zone,
+                        showErrors = state.showErrors,
+                    )
+                }
+            }
+            if (showExtras) PhotosSection(state.photos, actions)
         }
     }
 }
@@ -880,7 +885,7 @@ private fun PhotosSection(photos: List<FormPhoto>, actions: EditActions) {
     Text(stringResource(R.string.subscriptions_edit_photos), style = MaterialTheme.typography.titleSmall)
     HintText(stringResource(R.string.subscriptions_edit_photos_hint))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(photos, key = { it.fileName }) { photo ->
+        items(photos, key = { it.id ?: it.fileName }) { photo ->
             Box(Modifier.size(88.dp)) {
                 AsyncImage(
                     model = safePhotoFile(dir, photo.fileName),

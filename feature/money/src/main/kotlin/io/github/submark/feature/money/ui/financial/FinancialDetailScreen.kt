@@ -153,7 +153,14 @@ fun FinancialDetailScreen(
                 result == null && !state.converting -> item(key = "empty") {
                     EmptyState(title = stringResource(R.string.money_fin_empty), message = stringResource(R.string.money_fin_empty_message), icon = Icons.Rounded.Savings)
                 }
-                result != null && result.paymentCount == 0 -> item(key = "empty") {
+                result != null && result.paymentCount == 0 && result.unconvertedCount > 0 -> item(key = "missingRates") {
+                    EmptyState(
+                        title = stringResource(R.string.money_rate_unavailable_short),
+                        message = pluralStringResource(R.plurals.money_unconverted_note, result.unconvertedCount, result.unconvertedCount),
+                        icon = Icons.Rounded.Savings,
+                    )
+                }
+                result != null && result.totalSuccessCount == 0 -> item(key = "empty") {
                     EmptyState(title = stringResource(R.string.money_fin_empty), message = stringResource(R.string.money_fin_empty_message), icon = Icons.Rounded.Savings)
                 }
                 result != null -> {
@@ -205,7 +212,7 @@ fun FinancialDetailScreen(
                             lines = buildList {
                                 add(stringResource(R.string.money_fin_note_actual))
                                 if (state.period != FinPeriod.CUSTOM) add(stringResource(R.string.money_fin_note_period))
-                                add(stringResource(R.string.money_fin_note_historical))
+                                add(stringResource(if (result.fallbackCount > 0) R.string.money_fin_note_estimated else R.string.money_fin_note_historical))
                                 if (state.filter != FinancialDetailFilter.INCLUDE_LIFETIME) add(stringResource(R.string.money_fin_note_filter))
                                 if (result.months.isNotEmpty()) add(stringResource(R.string.money_fin_note_subscriptions))
                             },

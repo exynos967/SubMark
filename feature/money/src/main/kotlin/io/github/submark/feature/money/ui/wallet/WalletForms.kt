@@ -100,7 +100,7 @@ fun WalletAmountSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             val after = WalletManagementViewModel.afterBalance(wallet, sheet.type, sheet.amount)
-            val problem = if (!isTopUp) WalletManagementViewModel.amountProblem(wallet, sheet.amount) else null
+            val problem = sheet.balanceProblem
             SectionCard(title = stringResource(R.string.money_add_preview_title)) {
                 InfoRow(stringResource(R.string.money_wallet_balance_label), formatMoney(wallet.balance, wallet.currencyCode, env.symbol(wallet.currencyCode)))
                 if (after == null) {

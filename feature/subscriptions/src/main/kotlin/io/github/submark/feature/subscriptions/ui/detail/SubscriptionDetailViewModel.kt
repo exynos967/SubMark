@@ -185,7 +185,7 @@ class SubscriptionDetailViewModel @Inject constructor(
                 shared = part.shared.takeIf { sub.isShared },
                 wallet = wallet?.let { w ->
                     val linked = all.count { it.walletId == w.id }
-                    WalletSummary(w, if (w.deletedAt == null) WalletService.coverage(sub, w, converter, linked) else null)
+                    WalletSummary(w, if (w.deletedAt == null) WalletService.coverage(sub, w, converter, linked, if (sub.isShared) part.shared.userShare else sub.price) else null)
                 },
                 wallets = wallets,
             )

@@ -45,9 +45,10 @@ data class UpcomingWidgetState(
 data class SpendingSummaryState(
     val projectedThisMonth: BigDecimal?,
     val activeCount: Int,
-    /** Fraction of the monthly budget used (null = no budget set). */
+    /** Fraction of the monthly budget used (null = no budget or unavailable rate). */
     val budgetUsage: BigDecimal?,
     val overBudget: Boolean,
+    val budgetRateMissing: Boolean = false,
     val defaultCurrencyCode: String = "USD",
 )
 
@@ -121,6 +122,7 @@ object WidgetData {
         convert: (BigDecimal, String) -> BigDecimal?,
         defaultCurrencyCode: String = "USD",
         userShares: Map<String, BigDecimal> = emptyMap(),
+        budgetCurrencyCode: String? = null,
     ): SpendingSummaryState {
         val monthEnd = today.withDayOfMonth(today.lengthOfMonth())
         val active = subs.filter { sub ->
@@ -135,7 +137,8 @@ object WidgetData {
             projected = (projected ?: BigDecimal.ZERO) + converted.multiply(BigDecimal(occurrenceCount))
         }
         projected = projected?.setScale(2, RoundingMode.HALF_UP)
-        val monthlyBudget = annualBudget?.divide(BigDecimal(12), 2, RoundingMode.HALF_UP)
+        val budget = annualBudget?.let { if (budgetCurrencyCode == null || budgetCurrencyCode == defaultCurrencyCode) it else convert(it, budgetCurrencyCode) }
+        val monthlyBudget = budget?.divide(BigDecimal(12), 2, RoundingMode.HALF_UP)
         val usage = if (monthlyBudget != null && monthlyBudget.signum() > 0) {
             (projected ?: BigDecimal.ZERO).divide(monthlyBudget, 4, RoundingMode.HALF_UP)
         } else {
@@ -145,6 +148,7 @@ object WidgetData {
             projectedThisMonth = projected,
             activeCount = active.size,
             budgetUsage = usage,
+            budgetRateMissing = annualBudget != null && budget == null,
             overBudget = usage != null && usage > BigDecimal.ONE,
             defaultCurrencyCode = defaultCurrencyCode,
         )

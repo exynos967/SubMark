@@ -229,4 +229,5 @@
     <string name="ui_pm_google_pay">Google Pay</string>
     <string name="ui_pm_paypal">PayPal</string>
     <string name="ui_pm_wechat_pay">微信支付</string>
+    <string name="ui_budget_rate_missing">缺少汇率，无法计算预算使用率。</string>
 </resources>

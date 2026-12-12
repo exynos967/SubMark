@@ -8,7 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.submark.core.data.repository.SubscriptionRepository
 import io.github.submark.core.data.service.PaymentService
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.ui.format.DateLabels
 import io.github.submark.core.ui.navigation.PaymentHistoryRoute
@@ -56,7 +56,7 @@ class PaymentHistoryViewModel @Inject constructor(
     ) { sub, records, env, q ->
         if (sub == null) return@combine PaymentHistoryUiState(loading = false, missing = true)
         val sorted = records.sortedWith(compareByDescending<PaymentRecord> { it.paymentDate }.thenByDescending { it.createdAt })
-        val success = sorted.filter { it.status == PaymentStatus.SUCCESS }
+        val success = sorted.filter { it.isExpense }
         val converted = success.map { env.toDefault(it.amount, it.currencyCode) }
         PaymentHistoryUiState(
             loading = false,

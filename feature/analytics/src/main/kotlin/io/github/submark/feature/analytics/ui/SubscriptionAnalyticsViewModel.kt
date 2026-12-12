@@ -10,7 +10,7 @@ import io.github.submark.core.data.service.PaymentService
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.BillingCalculator
 import io.github.submark.core.domain.CostCalculator
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -65,7 +65,7 @@ class SubscriptionAnalyticsViewModel @Inject constructor(
     ) { item, records ->
         val sub = item?.subscription ?: return@combine SubscriptionAnalyticsUiState(loading = false, notFound = true)
         val today = time.today()
-        val success = records.filter { it.status == PaymentStatus.SUCCESS }
+        val success = records.filter { it.isExpense }
         val points = success.map { PaymentPoint(it.paymentDate, it.amount) }
 
         if (sub.kind == SubscriptionKind.LIFETIME) {

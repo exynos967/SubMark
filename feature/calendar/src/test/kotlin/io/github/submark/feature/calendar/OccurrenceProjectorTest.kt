@@ -1,8 +1,10 @@
 package io.github.submark.feature.calendar
 
 import com.google.common.truth.Truth.assertThat
+import io.github.submark.core.data.settings.TimelinePeriod
 import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.BillingCycle
+import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.Subscription
@@ -13,7 +15,6 @@ import io.github.submark.feature.calendar.data.OccurrenceProjector
 import io.github.submark.feature.calendar.data.periodRange
 import io.github.submark.feature.calendar.data.periodSplit
 import io.github.submark.feature.calendar.data.timelineBuckets
-import io.github.submark.core.data.settings.TimelinePeriod
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.Instant
@@ -188,5 +189,15 @@ class OccurrenceProjectorTest {
         val buckets = timelineBuckets(byDate, today, TimelinePeriod.THREE_MONTHS)
         assertThat(buckets).isNotEmpty()
         assertThat(buckets.first().month).isEqualTo(java.time.YearMonth.from(today))
+    }
+
+    @Test fun onlyRegularPaymentSettlesSameDayDue() {
+        val s = sub(anchor = today, next = today)
+        val extras = listOf(PaymentKind.IN_APP_PURCHASE, PaymentKind.EXTENSION).map { payment(s.id, today).copy(kind = it) }
+        fun day(records: List<PaymentRecord>) = OccurrenceProjector.project(listOf(s), records, today, today, "USD", converter)
+            .getValue(today)
+        assertThat(day(extras)).hasSize(3)
+        assertThat(day(extras).count { it.scheduled && !it.paid }).isEqualTo(1)
+        assertThat(day(extras + payment(s.id, today)).all { it.paid }).isTrue()
     }
 }

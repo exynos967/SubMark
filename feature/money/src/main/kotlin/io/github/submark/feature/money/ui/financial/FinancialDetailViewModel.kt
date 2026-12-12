@@ -12,7 +12,7 @@ import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.CostCalculator
 import io.github.submark.core.domain.CurrencyConverter
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.ui.format.UiText
 import io.github.submark.feature.money.data.MoneyEnv
 import io.github.submark.feature.money.data.MoneyEnvSource
@@ -159,7 +159,7 @@ class FinancialDetailViewModel @Inject constructor(
         progress.value = 0 to 0
 
         val subs = subscriptions.getAll().associateBy { it.id }
-        val records = payments.observeBetween(from, to).first().filter { it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to }
+        val records = payments.observeBetween(from, to).first().filter { it.isExpense && it.paymentDate in from..to }
 
         val convertedConverters: MutableMap<LocalDate, CurrencyConverter> = LinkedHashMap()
         val dates = records.map { it.paymentDate }.distinct().sorted()

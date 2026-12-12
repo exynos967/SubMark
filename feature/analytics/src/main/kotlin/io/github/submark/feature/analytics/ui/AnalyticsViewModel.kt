@@ -21,7 +21,7 @@ import io.github.submark.core.ui.format.UiText
 import io.github.submark.core.ui.format.displayName
 import io.github.submark.feature.analytics.R
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -75,6 +75,7 @@ data class AnalyticsUiState(
     val lifetimeCount: Int = 0,
     val dailyAverage: BigDecimal = BigDecimal.ZERO,
     val annualBudget: BigDecimal? = null,
+    val budgetRateMissing: Boolean = false,
     val spentYearToDate: BigDecimal = BigDecimal.ZERO,
 
     // Trend
@@ -180,7 +181,7 @@ class AnalyticsViewModel @Inject constructor(
             else -> sub.kind == SubscriptionKind.REGULAR
         }
 
-        val modePays = loaded.pays.filter { it.status == PaymentStatus.SUCCESS && modeOf(subsById[it.subscriptionId]) }
+        val modePays = loaded.pays.filter { it.isExpense && modeOf(subsById[it.subscriptionId]) }
         val defaultCode = s.money.defaultCurrencyCode
 
         // Convert every payment with the historical converter of its date.
@@ -236,6 +237,7 @@ class AnalyticsViewModel @Inject constructor(
         val radarTotals = totals.filter { it.categoryKey != "@other" && it.categoryKey != "other" }.take(7)
         val metrics = radarMetrics(radarTotals)
 
+        val annualBudget = s.money.budgetInDefault(currencies.converter())
         return AnalyticsUiState(
             loading = false,
             rateProgress = null,
@@ -251,7 +253,8 @@ class AnalyticsViewModel @Inject constructor(
             activeCount = activeCount,
             lifetimeCount = lifetimeCount,
             dailyAverage = dailyAverage,
-            annualBudget = s.money.annualBudget,
+            annualBudget = annualBudget,
+            budgetRateMissing = s.money.annualBudget != null && annualBudget == null,
             spentYearToDate = spentYtd,
             trendBuckets = buckets,
             trendTotal = tStats.total,

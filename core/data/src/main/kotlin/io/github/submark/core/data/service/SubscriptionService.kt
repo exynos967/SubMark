@@ -22,12 +22,15 @@ import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentSource
+import io.github.submark.core.model.PaymentStatus
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
+import io.github.submark.core.model.SubscriptionPhoto
 import io.github.submark.core.model.WalletTxnStatus
 import io.github.submark.core.model.newId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,6 +89,7 @@ class SubscriptionService @Inject internal constructor(
         val result = tx.run {
             val old = subscriptionDao.get(id) ?: abort(DataError.NotFound)
             var new = normalize(draft.subscription, settings.settings.first().subscriptions.wishlistEnabled)
+            validateBundleKind(old.bundleRole, draft.subscription.kind)
             validate(new)
             if (!draft.allowDuplicateAppStoreId) checkDuplicate(new)
             val hasPayments = paymentDao.countForSubscription(id) > 0
@@ -101,9 +105,11 @@ class SubscriptionService @Inject internal constructor(
                 },
             )
             new = reschedule(old, new, hasPayments)
+            if (old.status == SubscriptionStatus.PAUSED && new.status == SubscriptionStatus.ACTIVE) new = activated(new)
             subscriptionDao.upsert(new)
             tags.replaceLinks(id, draft.tagIds)
             customFields.writeValues(id, new.categoryId, draft.customFieldValues)
+            applyPhotos(id, draft)
         }
         if (result.isSuccess) notifier.notifyChanged(id)
         return result
@@ -149,13 +155,15 @@ class SubscriptionService @Inject internal constructor(
     }
 
     /** ACTIVE again. Missed cycles are not charged: a past next date moves to the first occurrence from today. */
-    suspend fun activate(id: String): DataResult<Unit> = mutate(id) { sub ->
+    suspend fun activate(id: String): DataResult<Unit> = mutate(id, ::activated)
+
+    private fun activated(sub: Subscription): Subscription {
         if (sub.kind == SubscriptionKind.WISHLIST) abort(InvalidReason.WISHLIST_NOT_ALLOWED)
         val active = sub.copy(status = SubscriptionStatus.ACTIVE, pausedAt = null)
         val next = active.nextPaymentDate
         val cycle = BillingCalculator.cycleLength(active)
         val anchor = active.cycleAnchorDate
-        if (next != null && next < time.today() && cycle != null && anchor != null && !active.isSingleCycle) {
+        return if (next != null && next < time.today() && cycle != null && anchor != null && !active.isSingleCycle) {
             val moved = BillingCalculator.firstOccurrenceAfter(anchor, cycle, time.today(), inclusive = true)
             active.copy(nextPaymentDate = capByEnd(moved, active.endDate))
         } else {
@@ -168,7 +176,14 @@ class SubscriptionService @Inject internal constructor(
         if (sub.kind == SubscriptionKind.WISHLIST) abort(InvalidReason.WISHLIST_NOT_ALLOWED)
         val today = time.today()
         val end = sub.endDate?.takeIf { it >= today }
-        if (sub.kind == SubscriptionKind.LIFETIME) {
+        if (sub.isSingleCycle && end == null) {
+            val oldEnd = sub.endDate ?: abort(InvalidReason.SINGLE_CYCLE_REQUIRES_END)
+            val span = ChronoUnit.DAYS.between(sub.startDate, oldEnd)
+            if (span <= 0) abort(InvalidReason.SINGLE_CYCLE_REQUIRES_END)
+            val newEnd = today.plusDays(span)
+            sub.copy(status = SubscriptionStatus.ACTIVE, pausedAt = null, startDate = today, endDate = newEnd,
+                cycleAnchorDate = today, nextPaymentDate = newEnd.takeIf { sub.renewalType == RenewalType.AUTO })
+        } else if (sub.kind == SubscriptionKind.LIFETIME) {
             sub.copy(status = SubscriptionStatus.ACTIVE, pausedAt = null, endDate = end)
         } else {
             sub.copy(status = SubscriptionStatus.ACTIVE, pausedAt = null, endDate = end, cycleAnchorDate = today, nextPaymentDate = today)
@@ -218,7 +233,7 @@ class SubscriptionService @Inject internal constructor(
                 PaymentRecord(
                     subscriptionId = sub.id, amount = fee ?: BigDecimal.ZERO, currencyCode = sub.currencyCode,
                     paymentDate = today, kind = PaymentKind.EXTENSION, extensionFrom = end, extensionTo = newEnd,
-                    prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
+                    prevCycleAnchorDate = sub.cycleAnchorDate, prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
                     createdAt = now, updatedAt = now,
                 ),
             )
@@ -243,6 +258,16 @@ class SubscriptionService @Inject internal constructor(
             if (trialEnd > time.today()) abort(InvalidReason.NOT_IN_TRIAL)
             val resolved = sub.copy(renewalType = renewal, cycleAnchorDate = sub.cycleAnchorDate ?: trialEnd, nextPaymentDate = sub.nextPaymentDate ?: trialEnd)
             if (BillingCalculator.cycleLength(resolved) == null) abort(InvalidReason.NOT_MARKABLE)
+            val existing = paymentDao.getForSubscription(id).firstOrNull {
+                it.kind == PaymentKind.REGULAR && it.status == PaymentStatus.SUCCESS && (it.originalDueDate ?: it.paymentDate) == trialEnd
+            }
+            if (existing != null) {
+                val last = maxOf(sub.lastPaymentDate ?: trialEnd, trialEnd)
+                val advanced = BillingCalculator.markPaid(resolved, last, last, MarkTiming.ON_TIME)
+                val next = sub.nextPaymentDate?.takeIf { it > last } ?: advanced.nextPaymentDate
+                subscriptionDao.upsert(resolved.copy(lastPaymentDate = last, nextPaymentDate = next, updatedAt = time.now()))
+                return@run MarkPaidOutcome(MarkTiming.ON_TIME, existing.id, next, emptyList())
+            }
             val marked = markInTx(resolved, trialEnd, trialEnd, MarkTiming.ON_TIME, PaymentSource.TRIAL_EXPIRED, chargeWallet = true, bundleParentPaymentId = null)
             MarkPaidOutcome(MarkTiming.ON_TIME, marked.paymentId, marked.subscription.nextPaymentDate, emptyList())
         }
@@ -288,41 +313,50 @@ class SubscriptionService @Inject internal constructor(
         val trialEnded = mutableListOf<String>()
         val failures = mutableListOf<WalletFailure>()
         var marked = 0
-        for (sub in subscriptionDao.getActiveDueOnOrBefore(today)) {
-            when (sub.renewalType) {
-                RenewalType.TRIAL -> trialEnded += sub.id
-                RenewalType.MANUAL -> Unit
-                RenewalType.AUTO -> {
-                    var current = sub
-                    var guard = 0
-                    while (guard++ < MAX_BACKFILL) {
-                        val due = current.nextPaymentDate ?: break
-                        if (due > today) break
-                        val source = if (due == today) PaymentSource.SYSTEM_AUTO else PaymentSource.SYSTEM_OVERDUE
-                        val step = tx.run { markInTx(current, due, due, MarkTiming.ON_TIME, source, chargeWallet = true, bundleParentPaymentId = null) }
-                        when (step) {
-                            is DataResult.Success -> {
-                                current = step.value.subscription
-                                marked++
-                                changed += sub.id
-                            }
-                            is DataResult.Failure -> {
-                                failures += WalletFailure(sub.id, sub.name, step.error)
-                                break
-                            }
-                        }
-                    }
+        suspend fun <T> process(id: String, block: suspend (Subscription) -> T?): T? {
+            var name = id
+            val result = try {
+                tx.run {
+                    val current = subscriptionDao.get(id) ?: return@run null
+                    name = current.name
+                    if (current.status != SubscriptionStatus.ACTIVE) return@run null
+                    block(current)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DataResult.Failure(DataError.Storage(e.message))
+            }
+            result.errorOrNull()?.let { failures += WalletFailure(id, name, it) }
+            return result.getOrNull()
+        }
+
+        for (id in subscriptionDao.getActiveDueOnOrBefore(today)) {
+            var guard = 0
+            while (guard++ < MAX_BACKFILL) {
+                val step = process(id) { current ->
+                    val due = current.nextPaymentDate ?: return@process null
+                    if (current.kind != SubscriptionKind.REGULAR || due > today || due > (current.endDate ?: LocalDate.MAX)) return@process null
+                    if (current.renewalType == RenewalType.TRIAL) trialEnded += id
+                    if (current.renewalType != RenewalType.AUTO) return@process null
+                    if (!isMarkable(current)) abort(InvalidReason.NOT_MARKABLE)
+                    val source = if (due == today) PaymentSource.SYSTEM_AUTO else PaymentSource.SYSTEM_OVERDUE
+                    markInTx(current, due, due, MarkTiming.ON_TIME, source, chargeWallet = true, bundleParentPaymentId = null)
+                } ?: break
+                marked++
+                changed += id
+                if ((step.subscription.nextPaymentDate ?: LocalDate.MAX) > today) break
             }
         }
-        val expired = subscriptionDao.getActiveExpired(today)
-        if (expired.isNotEmpty()) {
-            tx.run {
+        val expired = subscriptionDao.getActiveExpired(today).mapNotNull { id ->
+            process(id) { current ->
+                if ((current.endDate ?: LocalDate.MAX) >= today) return@process null
                 val now = time.now()
-                expired.forEach { subscriptionDao.upsert(it.copy(status = SubscriptionStatus.PAUSED, pausedAt = now, updatedAt = now)) }
+                subscriptionDao.upsert(current.copy(status = SubscriptionStatus.PAUSED, pausedAt = now, updatedAt = now))
+                current
             }
-            changed += expired.map { it.id }
         }
+        changed += expired.map { it.id }
         if (changed.isNotEmpty()) notifier.notifyChanged(changed)
         ProcessDueSummary(marked, expired.map { it.id }, expired.map { it.name }, trialEnded, failures)
     }
@@ -351,7 +385,7 @@ class SubscriptionService @Inject internal constructor(
         val record = PaymentRecord(
             subscriptionId = sub.id, amount = shared.userShareOf(sub), currencyCode = sub.currencyCode, paymentDate = paidOn,
             source = source, markTiming = timing, originalDueDate = due.takeIf { timing != MarkTiming.ON_TIME },
-            prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
+            prevCycleAnchorDate = sub.cycleAnchorDate, prevEndDate = sub.endDate, prevNextPaymentDate = sub.nextPaymentDate, prevLastPaymentDate = sub.lastPaymentDate,
             bundleParentPaymentId = bundleParentPaymentId, createdAt = now, updatedAt = now,
         )
         val paymentId = payments.insertWithWallet(record, sub.walletId.takeIf { chargeWallet }).id
@@ -401,7 +435,7 @@ class SubscriptionService @Inject internal constructor(
         if (!draft.allowDuplicateAppStoreId) checkDuplicate(sub)
         if (subscriptionDao.get(sub.id) != null) sub = sub.copy(id = newId())
 
-        val generateHistory = draft.generateHistory && sub.kind == SubscriptionKind.REGULAR
+        val generateHistory = draft.generateHistory && sub.kind == SubscriptionKind.REGULAR && sub.renewalType != RenewalType.TRIAL
         val schedule = if (isRecurring(sub)) BillingCalculator.initialSchedule(sub, today, generateHistory) else null
         sub = applyInitialSchedule(sub, today, generateHistory)
         subscriptionDao.upsert(sub)
@@ -417,7 +451,18 @@ class SubscriptionService @Inject internal constructor(
         if (sub.kind == SubscriptionKind.LIFETIME) recordLifetimePurchase(sub, draft.purchaseWalletId)
         tags.replaceLinks(sub.id, draft.tagIds)
         customFields.writeValues(sub.id, sub.categoryId, draft.customFieldValues)
+        applyPhotos(sub.id, draft)
         return sub
+    }
+
+    private suspend fun applyPhotos(id: String, draft: SubscriptionDraft) {
+        if (draft.addedPhotos.isEmpty() && draft.removedPhotoIds.isEmpty()) return
+        val stored = extrasDao.getPhotos(listOf(id))
+        stored.filter { it.id in draft.removedPhotoIds }.forEach { extrasDao.deletePhoto(it) }
+        val start = stored.maxOfOrNull { it.sortOrder + 1 } ?: 0
+        extrasDao.upsertPhotos(draft.addedPhotos.mapIndexed { index, name ->
+            SubscriptionPhoto(subscriptionId = id, fileName = name, sortOrder = start + index, createdAt = time.now())
+        })
     }
 
     private suspend fun recordLifetimePurchase(sub: Subscription, walletId: String?) {
@@ -433,6 +478,9 @@ class SubscriptionService @Inject internal constructor(
     private fun applyInitialSchedule(sub: Subscription, today: LocalDate, generateHistory: Boolean): Subscription {
         if (!isRecurring(sub)) return sub.copy(cycleAnchorDate = null, nextPaymentDate = null, lastPaymentDate = null)
         val schedule = BillingCalculator.initialSchedule(sub, today, generateHistory)
+        if (sub.renewalType == RenewalType.TRIAL) return sub.copy(
+            cycleAnchorDate = schedule.anchor, nextPaymentDate = capByEnd(BillingCalculator.trialEndDate(sub), sub.endDate), lastPaymentDate = null,
+        )
         return sub.copy(cycleAnchorDate = schedule.anchor, nextPaymentDate = schedule.nextPaymentDate, lastPaymentDate = schedule.lastPaymentDate)
     }
 
@@ -493,7 +541,12 @@ class SubscriptionService @Inject internal constructor(
         return s
     }
 
+    private fun validateBundleKind(role: BundleRole, kind: SubscriptionKind) {
+        if (role != BundleRole.NONE && kind != SubscriptionKind.REGULAR) abort(InvalidReason.INVALID_FIELD_VALUE)
+    }
+
     private fun validate(sub: Subscription) {
+        validateBundleKind(sub.bundleRole, sub.kind)
         if (sub.name.isBlank()) abort(InvalidReason.BLANK_NAME)
         if (sub.price.signum() < 0) abort(InvalidReason.NEGATIVE_AMOUNT)
         val end = sub.endDate

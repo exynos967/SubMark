@@ -46,6 +46,7 @@ data class WalletAmountState(
     val error: UiText? = null,
 ) {
     val amount: BigDecimal? get() = MoneyInput.parse(amountText)
+    val balanceProblem: DataError? get() = if (type == WalletTxnType.EXPENSE) WalletManagementViewModel.amountProblem(wallet, amount) else null
 }
 
 data class WalletFormState(
@@ -135,9 +136,10 @@ class WalletManagementViewModel @Inject constructor(
         val sheet = amountSheet.value ?: return
         val amount = sheet.amount
         if (sheet.saving) return
+        val problem = sheet.balanceProblem
         when {
             amount == null || amount.signum() <= 0 -> amountSheet.update { it?.copy(error = UiText.res(R.string.money_invalid_non_positive_amount)) }
-            amountProblem(sheet.wallet, amount) != null -> amountSheet.update { it?.copy(error = amountProblem(sheet.wallet, amount)!!.toUiText()) }
+            problem != null -> amountSheet.update { it?.copy(error = problem.toUiText()) }
             else -> {
                 amountSheet.update { it?.copy(saving = true) }
                 viewModelScope.launch {

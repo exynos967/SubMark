@@ -231,6 +231,7 @@ private fun OverviewSection(
                 label = stringResource(R.string.analytics_overview_daily_avg),
                 value = formatMoney(uiState.dailyAverage, uiState.defaultCurrencyCode, uiState.currencySymbols[uiState.defaultCurrencyCode], hideDecimals = uiState.hideDecimalPlaces),
             )
+            if (uiState.budgetRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
             val budget = uiState.annualBudget
             if (budget != null && budget.signum() > 0) {
                 val pct = uiState.spentYearToDate.divide(budget, 4, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f)

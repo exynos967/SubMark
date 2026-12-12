@@ -6,7 +6,6 @@ import io.github.submark.core.model.MemberStatus
 import io.github.submark.core.model.SharedMember
 import io.github.submark.core.model.SplitMode
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 enum class SplitWarning { NO_ACTIVE_MEMBERS, NO_CREATOR, RATIO_MISMATCH, FIXED_EXCESS, FIXED_REMAINING, FIXED_RATE_MISSING }
 
@@ -38,21 +37,7 @@ object SplitPreviewCalculator {
         converter: CurrencyConverter,
     ): SplitPreview {
         var rateMissing = false
-        val normalized = if (mode == SplitMode.FIXED_AMOUNT) {
-            members.map { m ->
-                val code = m.paymentCurrencyCode
-                val fixed = m.fixedAmount
-                if (fixed == null || code == null || code == subscriptionCurrency) {
-                    m
-                } else {
-                    val converted = converter.convert(fixed, code, subscriptionCurrency)?.setScale(2, RoundingMode.HALF_UP)
-                    if (converted == null && m.status == MemberStatus.ACTIVE) rateMissing = true
-                    m.copy(fixedAmount = converted ?: BigDecimal.ZERO)
-                }
-            }
-        } else {
-            members
-        }
+        val normalized = SplitCalculator.normalizeFixed(members, mode, subscriptionCurrency, converter) { rateMissing = true }
         val shares = SplitCalculator.shares(total, mode, normalized)
         val active = members.count { it.status == MemberStatus.ACTIVE }
         val ratioTotal = SplitCalculator.ratioSum(members)

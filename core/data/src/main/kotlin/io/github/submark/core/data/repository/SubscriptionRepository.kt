@@ -1,10 +1,9 @@
 package io.github.submark.core.data.repository
 
 import io.github.submark.core.database.dao.CategoryDao
-import io.github.submark.core.database.dao.SharedDao
+import io.github.submark.core.data.service.SharedService
 import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.database.dao.TagDao
-import io.github.submark.core.domain.SplitCalculator
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.Tag
@@ -37,7 +36,7 @@ class SubscriptionRepository @Inject constructor(
     private val subscriptionDao: SubscriptionDao,
     private val categoryDao: CategoryDao,
     private val tagDao: TagDao,
-    private val sharedDao: SharedDao,
+    private val shared: SharedService,
 ) {
     fun observeAll(): Flow<List<Subscription>> = subscriptionDao.observeAll()
 
@@ -55,10 +54,8 @@ class SubscriptionRepository @Inject constructor(
         categoryDao.observeAll(),
         tagDao.observeAll(),
         tagDao.observeSubscriptionTags(),
-        combine(sharedDao.observeAllConfigs(), sharedDao.observeAllMembers(), ::Pair),
-    ) { subs, categories, tags, links, (configs, members) ->
-        val configBySub = configs.associateBy { it.subscriptionId }
-        val membersBySub = members.groupBy { it.subscriptionId }
+        shared.observeUserShares(),
+    ) { subs, categories, tags, links, shares ->
         val categoryById = categories.associateBy { it.id }
         val tagById = tags.associateBy { it.id }
         val tagsBySub = links.groupBy({ it.subscriptionId }, { it.tagId })
@@ -69,7 +66,7 @@ class SubscriptionRepository @Inject constructor(
                 category = categoryById[sub.categoryId],
                 tags = tagsBySub[sub.id].orEmpty().mapNotNull(tagById::get).sortedBy { it.name.lowercase() },
                 children = childrenByParent[sub.id].orEmpty(),
-                userShare = if (sub.isShared) SplitCalculator.userShare(sub, configBySub[sub.id], membersBySub[sub.id].orEmpty()) else null,
+                userShare = shares[sub.id],
             )
         }
     }

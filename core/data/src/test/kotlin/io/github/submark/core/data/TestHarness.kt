@@ -7,6 +7,7 @@ import io.github.submark.core.data.backup.ExportService
 import io.github.submark.core.data.change.ChangeNotifier
 import io.github.submark.core.data.change.SubscriptionChangeListener
 import io.github.submark.core.data.currency.CurrencyRepository
+import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.data.network.AppInfo
 import io.github.submark.core.data.repository.CustomFieldRepository
 import io.github.submark.core.data.repository.SubscriptionExtrasRepository
@@ -96,10 +97,12 @@ class TestHarness(start: LocalDate = LocalDate.of(2026, 3, 15)) {
     val tags = TagRepository(db.tagDao(), tx, notifier, time)
     val customFields = CustomFieldRepository(db.customFieldDao(), tx, time)
     val wallets = WalletService(db.walletDao(), db.subscriptionDao(), ledger, currencies, tx, notifier, time)
-    val shared = SharedService(db.sharedDao(), db.subscriptionDao(), tx, notifier, time)
+    val shared = SharedService(db.sharedDao(), db.subscriptionDao(), tx, notifier, time, currencies)
     val payments = PaymentService(db.paymentDao(), db.subscriptionDao(), db.walletDao(), ledger, tx, notifier, time)
-    val subscriptions = SubscriptionService(
-        db.subscriptionDao(), db.paymentDao(), db.walletDao(), db.subscriptionExtrasDao(), tags, customFields,
+    val subscriptions = subscriptionService(db.subscriptionDao())
+
+    fun subscriptionService(dao: SubscriptionDao) = SubscriptionService(
+        dao, db.paymentDao(), db.walletDao(), db.subscriptionExtrasDao(), tags, customFields,
         payments, shared, settings, tx, notifier, time,
     )
     val seeder = DataSeeder(db.categoryDao(), db.paymentMethodDao(), db.currencyDao(), settings)

@@ -18,6 +18,7 @@ import io.github.submark.core.data.settings.SpendingMode
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.domain.BillingCalculator
 import io.github.submark.core.domain.CurrencyConverter
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Currency
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.Subscription
@@ -96,6 +97,7 @@ data class OverviewUiState(
 
     /** Overview budget fields; null = no budget set. */
     val annualBudget: BigDecimal? = null,
+    val budgetRateMissing: Boolean = false,
     val annualSpentYtd: BigDecimal = BigDecimal.ZERO,
     val budgetUsagePercent: Int? = null,
 )
@@ -227,9 +229,9 @@ class OverviewViewModel @Inject constructor(
 
         // Annual budget usage (paid in the current calendar year, default currency).
         val yearStart = LocalDate.of(today.year, 1, 1)
-        val annualBudget = s.money.annualBudget
+        val annualBudget = s.money.budgetInDefault(converter)
         val annualSpentYtd = payList
-            .filter { it.status == io.github.submark.core.model.PaymentStatus.SUCCESS && it.paymentDate in yearStart..today }
+            .filter { it.isExpense && it.paymentDate in yearStart..today }
             .mapNotNull { converterSafe.convert(it.amount, it.currencyCode, defaultCode) }
             .fold(BigDecimal.ZERO) { a, b -> a + b }
         val budgetUsagePercent = annualBudget?.takeIf { it.signum() > 0 }?.let { budget ->
@@ -278,6 +280,7 @@ class OverviewViewModel @Inject constructor(
             addedDays = addedDays,
             activeCount = activeCount,
             annualBudget = annualBudget,
+            budgetRateMissing = s.money.annualBudget != null && annualBudget == null,
             annualSpentYtd = annualSpentYtd,
             budgetUsagePercent = budgetUsagePercent,
         )

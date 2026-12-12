@@ -1,6 +1,7 @@
 package io.github.submark.core.database.dao
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -37,6 +38,8 @@ interface CustomFieldDao : BaseDao<CustomFieldDefinition> {
 
     @Query("SELECT * FROM custom_field_values WHERE fieldId = :fieldId")
     suspend fun getValuesForField(fieldId: String): List<CustomFieldValue>
+
+    @Delete suspend fun deleteValues(items: List<CustomFieldValue>)
 
     @Upsert suspend fun upsertValues(items: List<CustomFieldValue>)
 

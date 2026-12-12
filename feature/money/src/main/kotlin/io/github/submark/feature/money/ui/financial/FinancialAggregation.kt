@@ -5,7 +5,7 @@ import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.BillingCycle
 import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import java.math.BigDecimal
@@ -39,7 +39,10 @@ data class FinancialResult(
     val months: List<MonthGroup>,
     /** Payments that could not be converted (skipped). */
     val unconvertedCount: Int,
-)
+    val fallbackCount: Int = 0,
+) {
+    val totalSuccessCount: Int get() = paymentCount + unconvertedCount
+}
 
 /** Builds the historical-converter map and converts SUCCESS payments into default currency. */
 object FinancialAggregator {
@@ -96,16 +99,18 @@ object FinancialAggregator {
     ): FinancialResult {
         val converted = mutableListOf<ConvertedPayment>()
         var unconverted = 0
-        records.filter { it.status == PaymentStatus.SUCCESS }.forEach { r ->
+        var fallbackCount = 0
+        records.filter { it.isExpense }.forEach { r ->
             val sub = subscriptions[r.subscriptionId]
             if (!filterMode(r, sub, filter)) return@forEach
-                        val converter = converters.entries.filter { it.key <= r.paymentDate }.maxByOrNull { it.key }?.value
+            val converter = converterFor(converters, r.paymentDate)
             val amount = if (r.currencyCode == defaultCode) r.amount else converter?.convert(r.amount, r.currencyCode, defaultCode)
             if (amount == null) {
                 unconverted++
                 onUnavailable(r)
                 return@forEach
             }
+            if (converter?.usesFallback(r.currencyCode, defaultCode) == true) fallbackCount++
             converted += ConvertedPayment(r, sub, amount, typeOf(r, sub))
         }
         val total = converted.fold(BigDecimal.ZERO) { acc, p -> acc + p.defaultAmount }
@@ -127,6 +132,7 @@ object FinancialAggregator {
             byType = byType,
             months = months,
             unconvertedCount = unconverted,
+            fallbackCount = fallbackCount,
         )
     }
 }

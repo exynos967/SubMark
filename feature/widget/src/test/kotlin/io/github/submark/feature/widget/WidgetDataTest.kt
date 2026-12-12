@@ -158,4 +158,16 @@ class WidgetDataTest {
         val state = WidgetData.spendingSummary(emptyList(), today, null, identity, defaultCurrencyCode = "CNY")
         assertThat(state.defaultCurrencyCode).isEqualTo("CNY")
     }
+
+    @Test fun foreignBudgetUsesCurrentRateOrReportsMissing() {
+        val items = listOf(sub("a", price = BigDecimal("60")))
+        val budget = BigDecimal("1200")
+        val converted = WidgetData.spendingSummary(items, today, budget,
+            { value, code -> if (code == "EUR") value * BigDecimal("2") else value }, budgetCurrencyCode = "EUR")
+        assertThat(converted.budgetUsage).isEqualTo(BigDecimal("0.3000"))
+        val missing = WidgetData.spendingSummary(items, today, budget,
+            { value, code -> value.takeUnless { code == "EUR" } }, budgetCurrencyCode = "EUR")
+        assertThat(missing.budgetUsage).isNull()
+        assertThat(missing.budgetRateMissing).isTrue()
+    }
 }

@@ -1,6 +1,9 @@
 package io.github.submark.core.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -25,6 +28,16 @@ data class Currency(
     val rateUpdatedAt: Timestamp? = null,
     val sortOrder: Int = 0,
 )
+
+/** Bundle sync mirrors a parent payment and never represents additional spending. */
+val PaymentRecord.isExpense: Boolean
+    get() = status == PaymentStatus.SUCCESS && source != PaymentSource.BUNDLE_SYNC
+
+/** Only the v5 anchor snapshot uses ISO text; existing date columns remain epoch days. */
+class AnchorDateConverter {
+    @TypeConverter fun encode(date: Day?): String? = date?.toString()
+    @TypeConverter fun decode(value: String?): Day? = value?.let(java.time.LocalDate::parse)
+}
 
 /** Cached daily rate, quote units per 1 USD. */
 @Serializable
@@ -64,6 +77,9 @@ data class PaymentRecord(
     val prevEndDate: Day? = null,
     val prevNextPaymentDate: Day? = null,
     val prevLastPaymentDate: Day? = null,
+    @field:TypeConverters(AnchorDateConverter::class)
+    @ColumnInfo(typeAffinity = ColumnInfo.TEXT)
+    val prevCycleAnchorDate: Day? = null,
     val extensionFrom: Day? = null,
     val extensionTo: Day? = null,
     val walletId: String? = null,

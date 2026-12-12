@@ -450,6 +450,7 @@
     <string name="money_fin_notes_title">计算说明</string>
     <string name="money_fin_note_actual">基于实际成功的付款记录，不是理论推算。</string>
     <string name="money_fin_note_period">以自然月、自然季度、自然年为界。</string>
+    <string name="money_fin_note_estimated">部分付款缺少历史汇率，已按当前汇率估算。</string>
     <string name="money_fin_note_historical">每笔付款按当天汇率换算为默认货币。</string>
     <string name="money_fin_note_filter">当前启用了买断筛选。</string>
     <string name="money_fin_note_subscriptions">每笔付款只计一次，按月分组。</string>

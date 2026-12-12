@@ -1,5 +1,7 @@
 package io.github.submark.feature.subscriptions.ui.detail
 
+import io.github.submark.core.data.service.CoverageStatus
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -178,7 +180,8 @@ internal fun MetricsSection(state: DetailUiState, content: DetailContent) {
                 }
             }
             // A shared subscription costs the user only their share.
-            CostCalculator.annualOf(sub.copy(status = SubscriptionStatus.ACTIVE), userShare ?: sub.price)?.let { annual ->
+            val ownPrice = if (sub.isShared) userShare else sub.price
+            ownPrice?.let { CostCalculator.annualOf(sub.copy(status = SubscriptionStatus.ACTIVE), it) }?.let { annual ->
                 tiles += { m ->
                     MetricTile(stringResource(R.string.subscriptions_detail_metric_annual), state.money(annual, sub.currencyCode), m) {
                         val def = state.defaultCurrency
@@ -248,6 +251,7 @@ internal fun SharedSection(state: DetailUiState, content: DetailContent, onNavig
         DetailRow(stringResource(R.string.subscriptions_detail_shared_members), pluralStringResource(R.plurals.subscriptions_detail_members, active, active))
         shared.config?.let { DetailRow(stringResource(R.string.subscriptions_detail_shared_mode), stringResource(it.splitMode.labelRes)) }
         shared.userShare?.let { DetailRow(stringResource(R.string.subscriptions_detail_metric_your_share), state.money(it, sub.currencyCode)) }
+            ?: Text(stringResource(R.string.subscriptions_detail_missing_rates))
         val names = shared.members.take(4).joinToString(", ") { it.name }
         if (names.isNotEmpty()) {
             val more = shared.members.size - 4
@@ -280,6 +284,8 @@ internal fun WalletSection(state: DetailUiState, summary: WalletSummary, onNavig
             else -> summary.coverage?.let { coverage ->
                 val cycles = coverage.payableCycles
                 when {
+                    coverage.status == CoverageStatus.RATE_MISSING -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_rate_missing), error = true)
+                    coverage.status == CoverageStatus.FREE -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_free))
                     cycles == null -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_unlimited))
                     cycles == 0L -> WalletNote(stringResource(R.string.subscriptions_detail_wallet_not_enough), error = true)
                     else -> {

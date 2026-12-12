@@ -201,15 +201,16 @@ class AddPaymentViewModel @Inject constructor(
         val share = if (sub.isShared) shared.userShare(sub.id) else null
         val paymentId = route.paymentId
         if (paymentId == null) {
-            val amount = share ?: sub.price
+            val amount = if (sub.isShared) share else sub.price
             form.value = PaymentForm(
-                amountText = amount.stripTrailingZeros().toPlainString(),
+                amountText = amount?.stripTrailingZeros()?.toPlainString().orEmpty(),
                 currencyCode = sub.currencyCode,
                 paymentDate = time.today(),
                 payWithWallet = sub.walletId != null,
                 walletId = sub.walletId,
             )
-            base.value = Base(loading = false, subscription = sub, userShare = share)
+            base.value = Base(loading = false, subscription = sub, userShare = share,
+                error = if (amount == null) UiText.res(R.string.money_rate_unavailable_short) else null)
         } else {
             val record = payments.get(paymentId)
             if (record == null) {

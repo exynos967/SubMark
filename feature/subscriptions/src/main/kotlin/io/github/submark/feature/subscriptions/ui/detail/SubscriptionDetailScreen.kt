@@ -279,10 +279,11 @@ fun SubscriptionDetailScreen(
             if (due == null || !DetailLogic.isMarkable(sub)) {
                 LaunchedEffect(Unit) { dialog = null }
             } else {
-                val amount = content.shared?.userShare ?: sub.price
+                val amount = if (sub.isShared) content.shared?.userShare else sub.price
                 MarkPaidDialog(
                     name = sub.name,
-                    amountText = formatMoney(amount, sub.currencyCode, state.symbol(sub.currencyCode)),
+                    amountText = amount?.let { formatMoney(it, sub.currencyCode, state.symbol(sub.currencyCode)) }
+                        ?: stringResource(R.string.subscriptions_detail_missing_rates),
                     dueDate = due,
                     today = state.today,
                     onConfirm = { timing ->

@@ -28,13 +28,13 @@ interface SubscriptionDao : BaseDao<Subscription> {
 
     /** Active recurring subscriptions with a due date on or before [date]; drives auto-mark and expiry. */
     @Query(
-        """SELECT * FROM subscriptions WHERE status = 'ACTIVE' AND kind = 'REGULAR'
+        """SELECT id FROM subscriptions WHERE status = 'ACTIVE' AND kind = 'REGULAR'
            AND nextPaymentDate IS NOT NULL AND nextPaymentDate <= :date""",
     )
-    suspend fun getActiveDueOnOrBefore(date: LocalDate): List<Subscription>
+    suspend fun getActiveDueOnOrBefore(date: LocalDate): List<String>
 
-    @Query("SELECT * FROM subscriptions WHERE status = 'ACTIVE' AND endDate IS NOT NULL AND endDate < :today")
-    suspend fun getActiveExpired(today: LocalDate): List<Subscription>
+    @Query("SELECT id FROM subscriptions WHERE status = 'ACTIVE' AND endDate IS NOT NULL AND endDate < :today")
+    suspend fun getActiveExpired(today: LocalDate): List<String>
 
     @Query("SELECT * FROM subscriptions WHERE appStoreId = :appStoreId AND id != :excludeId LIMIT 1")
     suspend fun findByAppStoreId(appStoreId: String, excludeId: String): Subscription?

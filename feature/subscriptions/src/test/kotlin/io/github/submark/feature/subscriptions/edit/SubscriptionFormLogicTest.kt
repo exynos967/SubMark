@@ -17,11 +17,15 @@ import io.github.submark.core.model.SubscriptionPrefill
 import io.github.submark.core.model.SubscriptionStatus
 import io.github.submark.core.model.SystemCategory
 import io.github.submark.core.ui.format.MoneyInputError
+import io.github.submark.feature.subscriptions.ui.edit.beginSave
 import io.github.submark.feature.subscriptions.ui.edit.ChildForm
 import io.github.submark.feature.subscriptions.ui.edit.FormKind
+import io.github.submark.feature.subscriptions.ui.edit.FormPhoto
 import io.github.submark.feature.subscriptions.ui.edit.FormProblem
+import io.github.submark.feature.subscriptions.ui.edit.FormSession
 import io.github.submark.feature.subscriptions.ui.edit.SubscriptionForm
 import io.github.submark.feature.subscriptions.ui.edit.SubscriptionFormLogic
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.Instant
@@ -261,5 +265,29 @@ class SubscriptionFormLogicTest {
         assertThat(SubscriptionFormLogic.isFieldValueValid(dd, "o1")).isTrue()
         assertThat(SubscriptionFormLogic.isFieldValueValid(dd, "zzz")).isFalse()
         assertThat(SubscriptionFormLogic.isFieldValueValid(dd, "")).isTrue()
+    }
+
+    @Test fun bundleChildrenInheritOnlyRequiredFieldsAndKindIsLocked() {
+        val fields = listOf(field("required", CustomFieldType.TEXT, required = true), field("optional", CustomFieldType.TEXT))
+        val form = valid.copy(kind = FormKind.BUNDLE, children = listOf(ChildForm(name = "Child", priceText = "1", startDate = today)),
+            customFieldValues = mapOf("required" to " yes ", "optional" to "no"))
+        val draft = SubscriptionFormLogic.buildDraft(form, null, fields, today, now)
+        assertThat(draft.children.single().customFieldValues).containsExactly("required", "yes")
+        assertThat(SubscriptionFormLogic.canChangeKind(draft.subscription)).isFalse()
+        assertThat(SubscriptionFormLogic.canChangeKind(draft.subscription.copy(bundleRole = BundleRole.CHILD))).isFalse()
+    }
+
+    @Test fun saveLocksBeforeLoadingFieldsAndPhotoChangesStayLocal() {
+        val original = FormPhoto("old", "old.jpg")
+        val clean = FormSession(form = valid, initial = valid)
+        val removed = clean.copy(removedPhotos = mapOf("old" to original.fileName))
+        assertThat(removed.dirty).isTrue()
+        val pending = removed.copy(pendingPhotos = listOf("new.jpg"))
+        assertThat(pending.visiblePhotos(listOf(original))).containsExactly(FormPhoto(null, "new.jpg"))
+        val state = MutableStateFlow(pending)
+        assertThat(state.beginSave()).isEqualTo(pending)
+        assertThat(state.beginSave()).isNull()
+        assertThat(clean.visiblePhotos(listOf(original))).containsExactly(original)
+        assertThat(clean.dirty).isFalse()
     }
 }

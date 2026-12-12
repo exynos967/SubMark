@@ -5,7 +5,8 @@ import io.github.submark.core.domain.CurrencyConverter
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -93,7 +94,7 @@ object OccurrenceProjector {
     ): Map<LocalDate, List<Occurrence>> {
         val result = sortedMapOf<LocalDate, MutableList<Occurrence>>()
         val countable = payments.filter {
-            it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to
+            it.isExpense && it.paymentDate in from..to
         }
         val subsById = subs.associateBy { it.id }
 
@@ -121,7 +122,7 @@ object OccurrenceProjector {
                 val basePrice = userShares[sub.id] ?: sub.price
                 dueDates(sub, from, to).forEach { date ->
                     val list = result.getOrPut(date) { mutableListOf() }
-                    val existing = list.firstOrNull { it.subscription.id == sub.id }
+                    val existing = list.firstOrNull { it.subscription.id == sub.id && it.payment?.kind == PaymentKind.REGULAR }
                     if (existing != null) {
                         val index = list.indexOf(existing)
                         list[index] = existing.copy(

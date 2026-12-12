@@ -12,6 +12,7 @@ import io.github.submark.core.data.settings.SettingsRepository
 import io.github.submark.core.data.time.TimeProvider
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.PaymentSource
 import io.github.submark.core.model.Subscription
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,7 +99,7 @@ class FinancialReportPosterViewModel @Inject constructor(
         subsById: Map<String, Subscription>,
         symbols: Map<String, String>,
     ): ReportUiState {
-        val relevant = allPays.filter { it.status == PaymentStatus.SUCCESS || it.status == PaymentStatus.PENDING }
+        val relevant = allPays.filter { it.source != PaymentSource.BUNDLE_SYNC && (it.status == PaymentStatus.SUCCESS || it.status == PaymentStatus.PENDING) }
         val names = subsById.values.associate { it.id to it.name }
 
         // Group by month, converted to default currency at payment-date historical rates handled

@@ -156,6 +156,7 @@ internal fun HeroSection(
         }
 
         // Annual budget gauge
+        if (uiState.budgetRateMissing) Text(stringResource(io.github.submark.core.ui.R.string.ui_budget_rate_missing))
         uiState.annualBudget?.let { budget ->
             if (budget.signum() > 0) {
                 Spacer(Modifier.height(8.dp))

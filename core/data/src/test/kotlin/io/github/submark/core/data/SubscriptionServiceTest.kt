@@ -6,10 +6,15 @@ import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
 import io.github.submark.core.data.service.ExtendBy
 import io.github.submark.core.data.service.SubscriptionDraft
+import io.github.submark.core.database.dao.SubscriptionDao
 import io.github.submark.core.model.BundlePaymentSyncMode
 import io.github.submark.core.model.BundleRole
+import io.github.submark.core.model.CustomFieldDefinition
+import io.github.submark.core.model.CustomFieldOption
+import io.github.submark.core.model.CustomFieldType
 import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentSource
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.SubscriptionKind
@@ -17,8 +22,8 @@ import io.github.submark.core.model.SubscriptionStatus
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
-import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Test
 import org.robolectric.RobolectricTestRunner
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -269,5 +274,124 @@ class SubscriptionServiceTest {
         assertThat(sub.cycleAnchorDate).isEqualTo(LocalDate.of(2026, 3, 15))
         assertThat(sub.nextPaymentDate).isEqualTo(LocalDate.of(2026, 3, 15))
         assertThat(sub.endDate).isNull()
+    }
+
+    @Test fun invalidAndOutOfTermCandidatesDoNotStopOrChargeOtherRows() = runTest {
+        val bad = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        h.db.subscriptionDao().upsert(h.get(bad).copy(isSingleCycle = true, endDate = null))
+        val expired = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        h.db.subscriptionDao().upsert(h.get(expired).copy(endDate = h.time.today.minusDays(1)))
+        val valid = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        val negative = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        h.db.subscriptionDao().upsert(h.get(negative).copy(price = BigDecimal("-1")))
+        val result = h.subscriptions.processDue()
+        assertThat(result.autoMarkedCount).isEqualTo(1)
+        assertThat(result.walletFailures.map { it.subscriptionId }).containsExactly(bad, negative)
+        assertThat(h.db.paymentDao().getAll().single().subscriptionId).isEqualTo(valid)
+        assertThat(h.get(expired).status).isEqualTo(SubscriptionStatus.PAUSED)
+    }
+
+    @Test fun editActivationSkipsPausedMonthsAndRestorePreservesSingleSpan() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        val single = h.create(SubscriptionDraft(h.subscription().copy(isSingleCycle = true, endDate = h.time.today.plusDays(7))))
+        h.subscriptions.pause(id).orFail()
+        h.subscriptions.pause(single).orFail()
+        h.time.today = h.time.today.plusMonths(4).plusDays(1)
+        h.subscriptions.update(SubscriptionDraft(h.get(id).copy(status = SubscriptionStatus.ACTIVE))).orFail()
+        assertThat(h.get(id).nextPaymentDate).isGreaterThan(h.time.today)
+        h.subscriptions.restoreFromArchive(single).orFail()
+        assertThat(h.get(single).startDate).isEqualTo(h.time.today)
+        assertThat(h.get(single).endDate).isEqualTo(h.time.today.plusDays(7))
+        assertThat(h.subscriptions.processDue().autoMarkedCount).isEqualTo(0)
+    }
+
+    @Test fun pastTrialSkipsHistoryAndLegacyTrialPaymentIsNotRepeated() = runTest {
+        val start = h.time.today.minusMonths(3)
+        val id = h.create(SubscriptionDraft(h.subscription(start = start, renewal = RenewalType.TRIAL)
+            .copy(trialStartDate = start, trialDays = 7), generateHistory = true))
+        assertThat(h.db.paymentDao().getAll()).isEmpty()
+        assertThat(h.subscriptions.processDue().trialEndedIds).containsExactly(id)
+        val end = start.plusDays(7)
+        val legacy = PaymentRecord(subscriptionId = id, amount = BigDecimal.TEN, currencyCode = "USD", paymentDate = end,
+            source = PaymentSource.HISTORY_GENERATED, createdAt = h.time.now(), updatedAt = h.time.now())
+        h.db.paymentDao().upsert(legacy)
+        val later = end.plusMonths(3)
+        h.db.subscriptionDao().upsert(h.get(id).copy(lastPaymentDate = end.plusMonths(2), nextPaymentDate = later))
+        val result = h.subscriptions.resolveTrial(id, RenewalType.AUTO).orFail()
+        assertThat(result.paymentRecordId).isEqualTo(legacy.id)
+        assertThat(result.nextPaymentDate).isEqualTo(later)
+        assertThat(h.db.paymentDao().getAll()).containsExactly(legacy)
+    }
+
+    @Test fun bundleDeletionRevertsOnlyUntouchedSchedulesAndNotifiesChildren() = runTest {
+        val main = h.create(SubscriptionDraft(h.subscription(), children = listOf(
+            SubscriptionDraft(h.subscription("First")), SubscriptionDraft(h.subscription("Second")),
+        )))
+        val outcome = h.subscriptions.markPaid(main, false).orFail()
+        val (first, second) = outcome.syncedChildIds
+        h.subscriptions.markPaid(second, false).orFail()
+        val newer = h.get(second).nextPaymentDate
+        h.listener.calls.clear()
+        h.payments.delete(outcome.paymentRecordId!!).orFail()
+        assertThat(h.get(first).nextPaymentDate).isEqualTo(h.time.today)
+        assertThat(h.get(second).nextPaymentDate).isEqualTo(newer)
+        assertThat(h.db.paymentDao().getAll().single().subscriptionId).isEqualTo(second)
+        assertThat(h.listener.calls).containsExactly(setOf(main, first, second))
+        for (id in listOf(main, first)) {
+            for (kind in listOf(SubscriptionKind.LIFETIME, SubscriptionKind.WISHLIST)) {
+                val changed = h.get(id).copy(kind = kind, bundleRole = BundleRole.NONE)
+                assertThat(h.subscriptions.update(SubscriptionDraft(changed)).isSuccess).isFalse()
+            }
+        }
+    }
+
+    @Test fun photoChangesCommitOnlyWithSuccessfulEdit() = runTest {
+        val id = h.create(SubscriptionDraft(h.subscription(), addedPhotos = listOf("old.jpg")))
+        val original = h.db.subscriptionExtrasDao().getAllPhotos().single()
+        val draft = SubscriptionDraft(h.get(id).copy(name = ""), addedPhotos = listOf("new.jpg"), removedPhotoIds = setOf(original.id))
+        assertThat(h.subscriptions.update(draft).isSuccess).isFalse()
+        assertThat(h.db.subscriptionExtrasDao().getAllPhotos()).containsExactly(original)
+        h.subscriptions.update(draft.copy(subscription = h.get(id))).orFail()
+        assertThat(h.db.subscriptionExtrasDao().getAllPhotos().single().fileName).isEqualTo("new.jpg")
+    }
+
+    @Test fun dropdownRemovesOnlyInvalidatedValuesAndClearsIdsOnTypeChange() = runTest {
+        val field = CustomFieldDefinition(name = "Tier", type = CustomFieldType.DROPDOWN, createdAt = h.time.now())
+        val a = CustomFieldOption(fieldId = field.id, label = "A")
+        val b = CustomFieldOption(fieldId = field.id, label = "B")
+        h.customFields.saveField(field, listOf(a, b)).orFail()
+        val one = h.create(SubscriptionDraft(h.subscription(), customFieldValues = mapOf(field.id to a.id)))
+        val two = h.create(SubscriptionDraft(h.subscription(), customFieldValues = mapOf(field.id to b.id)))
+        h.customFields.saveField(field, listOf(b)).orFail()
+        assertThat(h.db.customFieldDao().getValues(one)).isEmpty()
+        assertThat(h.db.customFieldDao().getValues(two).single().value).isEqualTo(b.id)
+        h.customFields.saveField(field.copy(type = CustomFieldType.TEXT)).orFail()
+        assertThat(h.db.customFieldDao().getAllValues()).isEmpty()
+    }
+
+    @Test fun processDueRechecksConcurrentPaymentAndExpiryExtension() = runTest {
+        val today = h.time.today
+        val id = h.create(SubscriptionDraft(h.subscription(renewal = RenewalType.AUTO)))
+        val expired = h.create(SubscriptionDraft(h.subscription(start = today.minusMonths(1)).copy(endDate = today.minusDays(1))))
+        val dao = h.db.subscriptionDao()
+        val concurrent = object : SubscriptionDao by dao {
+            override suspend fun getActiveDueOnOrBefore(date: LocalDate): List<String> {
+                val candidates = dao.getActiveDueOnOrBefore(date)
+                h.subscriptions.markPaid(id, false).orFail()
+                return candidates
+            }
+
+            override suspend fun getActiveExpired(today: LocalDate): List<String> {
+                val candidates = dao.getActiveExpired(today)
+                dao.upsert(h.get(expired).copy(endDate = today.plusMonths(3), name = "Extended"))
+                return candidates
+            }
+        }
+        val result = h.subscriptionService(concurrent).processDue()
+        assertThat(result.autoMarkedCount).isEqualTo(0)
+        assertThat(h.db.paymentDao().getForSubscription(id)).hasSize(1)
+        assertThat(result.expiredIds).isEmpty()
+        assertThat(h.get(expired).name).isEqualTo("Extended")
+        assertThat(h.get(expired).status).isEqualTo(SubscriptionStatus.ACTIVE)
     }
 }

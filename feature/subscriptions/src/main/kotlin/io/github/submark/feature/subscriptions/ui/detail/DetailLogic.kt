@@ -7,7 +7,7 @@ import io.github.submark.core.model.MarkTiming
 import io.github.submark.core.model.PaymentKind
 import io.github.submark.core.model.PaymentRecord
 import io.github.submark.core.model.PaymentSource
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.RenewalType
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
@@ -90,7 +90,7 @@ object DetailLogic {
     fun historicalTotal(records: List<PaymentRecord>, currencyCode: String, converter: CurrencyConverter?): MoneyTotal {
         var total = BigDecimal.ZERO
         var missing = false
-        records.filter { it.status == PaymentStatus.SUCCESS }.forEach { record ->
+        records.filter { it.isExpense }.forEach { record ->
             val value = if (record.currencyCode == currencyCode) record.amount else converter?.convert(record.amount, record.currencyCode, currencyCode)
             if (value == null) missing = true else total += value
         }

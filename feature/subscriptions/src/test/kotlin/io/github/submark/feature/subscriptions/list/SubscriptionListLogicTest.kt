@@ -302,4 +302,15 @@ class SubscriptionListLogicTest {
         SubscriptionListLogic.sort(items, field, dir, segment, converter, "USD")
 
     private fun ids(items: List<SubscriptionItem>) = items.map { it.id }
+
+    @Test fun wishlistRemainsReachableAndSyncedPaymentsDoNotInflateTotals() {
+        val wish = item("wish", kind = SubscriptionKind.WISHLIST, tags = listOf(work))
+        val hidden = folder("hidden", setOf(work.id), show = false)
+        val partition = SubscriptionListLogic.partitionFolders(listOf(wish), listOf(hidden), emptyList(), today, converter, "USD")
+        assertThat(partition.main).containsExactly(wish)
+        val child = item("child", next = null, parentId = "main", role = BundleRole.CHILD)
+        val sync = paid("child", today, "9").copy(source = io.github.submark.core.model.PaymentSource.BUNDLE_SYNC)
+        val summary = SubscriptionListLogic.summary(listOf(child), listOf(sync, paid("child", today, "3")), today, converter, "USD")
+        assertThat(summary.thisMonth.compareTo(BigDecimal("3"))).isEqualTo(0)
+    }
 }

@@ -131,6 +131,8 @@
     <string name="subscriptions_detail_wallet_inactive">This wallet is inactive; automatic charges are blocked.</string>
     <string name="subscriptions_detail_wallet_not_enough">The balance doesn\'t cover the next payment.</string>
     <string name="subscriptions_detail_wallet_title">Paid from wallet</string>
+    <string name="subscriptions_detail_wallet_rate_missing">Exchange rate unavailable. Coverage cannot be estimated.</string>
+    <string name="subscriptions_detail_wallet_free">Your share is zero. No charge is needed.</string>
     <string name="subscriptions_detail_wallet_unlimited">No balance limit for this wallet.</string>
     <string name="subscriptions_detail_wallet_until">Covered until %1$s</string>
     <string name="subscriptions_detail_wishlist_title">Start using it</string>

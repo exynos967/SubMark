@@ -3,8 +3,8 @@ package io.github.submark.core.domain
 import io.github.submark.core.model.Category
 import io.github.submark.core.model.Money
 import io.github.submark.core.model.PaymentRecord
-import io.github.submark.core.model.PaymentSource
-import io.github.submark.core.model.PaymentStatus
+import io.github.submark.core.model.PaymentKind
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.model.Subscription
 import io.github.submark.core.model.SubscriptionKind
 import io.github.submark.core.model.SubscriptionStatus
@@ -66,7 +66,7 @@ object PaymentProjection {
     /**
      * Build [PaymentOccurrence]s over [from]..[to] from actual payments + projected due dates.
      * [converter] converts every amount to [defaultCode].
-     * [includeChildren] controls whether bundle children (parentId != null) appear.
+     * [includeChildren] controls future child schedules; independent payments always count.
      */
     fun project(
         subs: List<Subscription>,
@@ -84,12 +84,10 @@ object PaymentProjection {
 
         // ---- Actual success payment records ----
         payments
-            .filter { it.status == PaymentStatus.SUCCESS && it.paymentDate in from..to }
-            .filter { record -> subs.any { it.id == record.subscriptionId } }
+            .filter { it.isExpense && it.paymentDate in from..to }
             .forEach { record ->
                 val sub = subscriptionById[record.subscriptionId] ?: return@forEach
                 if (sub.kind == SubscriptionKind.WISHLIST) return@forEach
-                if (!includeChildren && (sub.parentId != null || record.source == PaymentSource.BUNDLE_SYNC)) return@forEach
                 val defaultAmount = converter.convert(record.amount, record.currencyCode, defaultCode)
                 byDate.getOrPut(record.paymentDate) { mutableListOf() }.add(
                     PaymentOccurrence(
@@ -130,7 +128,7 @@ object PaymentProjection {
                     anchor = scheduleAnchor, cycle = cycle, from = lower, to = rangeEnd,
                 ).forEach { date ->
                     val list = byDate.getOrPut(date) { mutableListOf() }
-                    val existing = list.firstOrNull { it.subscription.id == sub.id }
+                    val existing = list.firstOrNull { it.subscription.id == sub.id && it.payment?.kind == PaymentKind.REGULAR }
                     if (existing == null) {
                         list.add(
                             PaymentOccurrence(
@@ -143,18 +141,6 @@ object PaymentProjection {
                     }
                 }
             }
-
-        // ---- Merge paid records into the scheduled slot when (sub, date) match ----
-        byDate.forEach { (_, list) ->
-            for (i in list.indices) {
-                val item = list[i]
-                if (!item.scheduled || item.paid) continue
-                val matchingPaid = list.firstOrNull { it.paid && it.subscription.id == item.subscription.id }
-                if (matchingPaid != null) {
-                    list[i] = item.copy(payment = matchingPaid.payment, amount = matchingPaid.amount ?: item.amount)
-                }
-            }
-        }
 
         byDate.values.forEach { list ->
             list.sortWith(compareBy<PaymentOccurrence> { it.subscription.name.lowercase() })

@@ -124,7 +124,7 @@ class CurrencyRepository @Inject internal constructor(
     /** Makes [code] the reporting currency. Rates are USD-based, so nothing is rebased. */
     suspend fun setDefault(code: String): DataResult<Unit> {
         val result = setEnabled(code, true)
-        if (result.isSuccess) settings.update { it.copy(money = it.money.copy(defaultCurrencyCode = code)) }
+        if (result.isSuccess) settings.update { it.copy(money = it.money.withDefaultCurrency(code)) }
         return result
     }
 
@@ -215,7 +215,7 @@ class CurrencyRepository @Inject internal constructor(
             val rate = if (c.code in autoCodes) cached[c.code] ?: c.usdRate else c.usdRate
             rate?.let { c.code to it }
         }.toMap()
-        return CurrencyConverter(rates)
+        return CurrencyConverter(rates, fallbackCodes = (autoCodes - cached.keys).intersect(rates.keys))
     }
 
     /**
@@ -277,9 +277,8 @@ class CurrencyRepository @Inject internal constructor(
         if (rate.signum() <= 0 || rate >= MAX_RATE) abort(InvalidReason.RATE_OUT_OF_RANGE)
     }
 
-    /** Fetches [date] from the sources in order until [wanted] is covered; caches all known codes. */
+    /** Fetches [date] from the sources in order until [wanted] is covered; never overwrite a higher-priority quote. */
     private suspend fun fetchAndCache(date: LocalDate, wanted: Set<String>): Int {
-        val knownCodes = dao.getAll().map { it.code }.toSet()
         val missing = wanted.toMutableSet()
         var stored = 0
         for (source in sources) {
@@ -289,7 +288,7 @@ class CurrencyRepository @Inject internal constructor(
             } catch (e: IOException) {
                 continue
             }
-            val rows = snapshot.toRows(date, knownCodes)
+            val rows = snapshot.toRows(date, missing)
             dao.upsertHistorical(rows)
             stored += rows.size
             missing.removeAll(snapshot.usdRates.keys)
@@ -306,7 +305,7 @@ class CurrencyRepository @Inject internal constructor(
     /** Carries the last business-day snapshot forward over weekends and holidays. */
     private fun fillDays(snapshots: List<RateSnapshot>, from: LocalDate, to: LocalDate): List<Pair<LocalDate, RateSnapshot>> {
         val byDate = snapshots.associateBy { it.date }
-        var current: RateSnapshot? = snapshots.firstOrNull()
+        var current = snapshots.filter { it.date <= from }.maxByOrNull { it.date }
         return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }.mapNotNull { day ->
             byDate[day]?.let { current = it }
             current?.let { day to it }

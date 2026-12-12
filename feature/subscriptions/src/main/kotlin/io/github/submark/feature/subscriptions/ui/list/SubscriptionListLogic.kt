@@ -7,6 +7,7 @@ import io.github.submark.core.data.settings.SortDirection
 import io.github.submark.core.data.settings.SortField
 import io.github.submark.core.data.settings.SubscriptionPrefs
 import io.github.submark.core.domain.CurrencyConverter
+import io.github.submark.core.model.isExpense
 import io.github.submark.core.domain.PaymentProjection
 import io.github.submark.core.model.BundleRole
 import io.github.submark.core.model.PaymentRecord
@@ -120,7 +121,7 @@ object SubscriptionListLogic {
     ): ListSummary {
         val recurring = items.map { it.subscription }.filter { it.kind == SubscriptionKind.REGULAR }
         val ids = recurring.map { it.id }.toSet()
-        val ownPayments = payments.filter { it.subscriptionId in ids }
+        val ownPayments = payments.filter { it.isExpense && it.subscriptionId in ids }
         val year = PaymentProjection.project(
             subs = recurring,
             payments = ownPayments,
@@ -172,6 +173,6 @@ object SubscriptionListLogic {
                 if (matched.isEmpty()) null else FolderEntry(folder, matched, summary(matched, payments, today, converter, currencyCode))
             }
         val hidden = entries.filter { !it.folder.folder.showInMainList }.flatMap { e -> e.items.map { it.id } }.toSet()
-        return FolderPartition(entries, items.filter { it.id !in hidden })
+        return FolderPartition(entries, items.filter { it.subscription.kind == SubscriptionKind.WISHLIST || it.id !in hidden })
     }
 }

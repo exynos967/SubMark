@@ -64,6 +64,11 @@ class CustomFieldRepository @Inject internal constructor(
         if (saved.type == CustomFieldType.DROPDOWN) {
             dao.upsertOptions(options.filter { it.label.isNotBlank() }.mapIndexed { i, o -> o.copy(fieldId = saved.id, label = o.label.trim(), sortOrder = i) })
         }
+        val previous = existing.firstOrNull { it.id == saved.id }
+        if (previous?.type == CustomFieldType.DROPDOWN || saved.type == CustomFieldType.DROPDOWN) {
+            val validIds = options.filter { it.label.isNotBlank() }.map { it.id }.toSet()
+            dao.deleteValues(dao.getValuesForField(saved.id).filter { previous?.type != saved.type || it.value !in validIds })
+        }
         saved
     }
 

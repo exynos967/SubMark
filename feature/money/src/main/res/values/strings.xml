@@ -459,6 +459,7 @@
     <string name="money_fin_notes_title">How it\'s calculated</string>
     <string name="money_fin_note_actual">Based on actual successful payment records, not projections.</string>
     <string name="money_fin_note_period">Calendar-month boundaries (this quarter, this year).</string>
+    <string name="money_fin_note_estimated">Some historical rates were unavailable. Those payments are estimated using current rates.</string>
     <string name="money_fin_note_historical">Converted to your default currency at each payment\'s own rate.</string>
     <string name="money_fin_note_filter">A lifetime filter is active.</string>
     <string name="money_fin_note_subscriptions">Each payment counted once, grouped by month.</string>

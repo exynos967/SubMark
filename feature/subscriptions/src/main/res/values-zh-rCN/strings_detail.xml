@@ -131,6 +131,8 @@
     <string name="subscriptions_detail_wallet_inactive">该钱包已停用，自动扣款会被阻止。</string>
     <string name="subscriptions_detail_wallet_not_enough">余额不足以支付下一次付款。</string>
     <string name="subscriptions_detail_wallet_title">扣款钱包</string>
+    <string name="subscriptions_detail_wallet_rate_missing">缺少汇率，无法估算可支付周期。</string>
+    <string name="subscriptions_detail_wallet_free">个人份额为零，无需扣款。</string>
     <string name="subscriptions_detail_wallet_unlimited">该钱包没有余额限制。</string>
     <string name="subscriptions_detail_wallet_until">可覆盖至 %1$s</string>
     <string name="subscriptions_detail_wishlist_title">启用心愿项目</string>

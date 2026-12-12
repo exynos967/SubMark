@@ -1,6 +1,7 @@
 package io.github.submark.core.data.service
 
 import io.github.submark.core.data.change.ChangeNotifier
+import io.github.submark.core.data.currency.CurrencyRepository
 import io.github.submark.core.data.result.DataError
 import io.github.submark.core.data.result.DataResult
 import io.github.submark.core.data.result.InvalidReason
@@ -29,6 +30,7 @@ class SharedService @Inject internal constructor(
     private val tx: TransactionRunner,
     private val notifier: ChangeNotifier,
     private val time: TimeProvider,
+    private val currencies: CurrencyRepository,
 ) {
     fun observeConfig(subscriptionId: String): Flow<SharedConfig?> = sharedDao.observeConfig(subscriptionId)
 
@@ -47,11 +49,12 @@ class SharedService @Inject internal constructor(
         subscriptionDao.observeAll(),
         sharedDao.observeAllConfigs(),
         sharedDao.observeAllMembers(),
-    ) { subs, configs, members ->
+        currencies.observeConverter(),
+    ) { subs, configs, members, converter ->
         val configBySub = configs.associateBy { it.subscriptionId }
         val membersBySub = members.groupBy { it.subscriptionId }
         subs.filter { it.isShared }.associate { sub ->
-            sub.id to SplitCalculator.userShare(sub, configBySub[sub.id], membersBySub[sub.id].orEmpty())
+            sub.id to SplitCalculator.userShare(sub, configBySub[sub.id], membersBySub[sub.id].orEmpty(), converter)
         }
     }
 
@@ -133,10 +136,15 @@ class SharedService @Inject internal constructor(
     }
 
     /** The user's (creator's) share of one cycle, in the subscription currency. Equals the price when not shared. */
-    suspend fun userShare(subscriptionId: String): BigDecimal? = subscriptionDao.get(subscriptionId)?.let { userShareOf(it) }
+    suspend fun userShare(subscriptionId: String): BigDecimal? = subscriptionDao.get(subscriptionId)?.let { sub ->
+        var missing = false
+        userShareOf(sub) { missing = true }.takeUnless { missing }
+    }
 
-    internal suspend fun userShareOf(sub: Subscription): BigDecimal =
-        if (!sub.isShared) sub.price else SplitCalculator.userShare(sub, sharedDao.getConfig(sub.id), sharedDao.getMembers(sub.id))
+    internal suspend fun userShareOf(sub: Subscription, onMissing: (String) -> Unit = { abort(DataError.RateUnavailable(it)) }): BigDecimal =
+        if (!sub.isShared) sub.price else SplitCalculator.userShare(
+            sub, sharedDao.getConfig(sub.id), sharedDao.getMembers(sub.id), currencies.converter(), onMissing,
+        )
 
     private fun validate(member: SharedMember) {
         if (member.name.isBlank()) abort(InvalidReason.BLANK_NAME)

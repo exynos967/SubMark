@@ -107,6 +107,7 @@ private fun Content(context: Context, state: SpendingSummaryState) {
         }
         Spacer(GlanceModifier.height(6.dp))
         val budgetText = when {
+            state.budgetRateMissing -> context.getString(io.github.submark.core.ui.R.string.ui_budget_rate_missing)
             state.budgetUsage == null -> context.getString(R.string.widget_no_budget)
             state.overBudget -> context.getString(R.string.widget_over_budget)
             else -> context.getString(

@@ -30,6 +30,9 @@ interface PaymentDao : BaseDao<PaymentRecord> {
     @Query("SELECT * FROM payment_records WHERE id = :id")
     fun observe(id: String): Flow<PaymentRecord?>
 
+    @Query("SELECT * FROM payment_records WHERE bundleParentPaymentId = :parentId AND source = 'BUNDLE_SYNC'")
+    suspend fun syncedChildren(parentId: String): List<PaymentRecord>
+
     @Query("SELECT COUNT(*) FROM payment_records WHERE subscriptionId = :subscriptionId")
     suspend fun countForSubscription(subscriptionId: String): Int
 
